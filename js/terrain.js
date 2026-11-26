@@ -28,7 +28,6 @@ const DEFAULTS = {
 };
 
 const MAX_TUNNELS = 4;
-const BUCKET = 40;
 
 function sectionAt(sections, s, blend) {
   let canyon = 0, width = 0, total = 0;
@@ -45,39 +44,36 @@ function sectionAt(sections, s, blend) {
   return { canyon: canyon / total, width: width / total };
 }
 
-// Schnelle Suche nach dem nächsten Bahnpunkt (Raster aus Eimern)
-function makeNearest(samples) {
-  const buckets = new Map();
-  const key = (bx, bz) => bx * 100003 + bz;
-  samples.forEach((p, i) => {
-    const k = key(Math.floor(p.x / BUCKET), Math.floor(p.z / BUCKET));
-    if (!buckets.has(k)) buckets.set(k, []);
-    buckets.get(k).push(i);
-  });
-  return function nearest(x, z) {
-    const bx = Math.floor(x / BUCKET), bz = Math.floor(z / BUCKET);
-    let best = Infinity, bi = -1;
-    for (let ring = 0; ring < 20; ring++) {
-      for (let dx = -ring; dx <= ring; dx++) {
-        for (let dz = -ring; dz <= ring; dz++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          const list = buckets.get(key(bx + dx, bz + dz));
-          if (!list) continue;
-          for (const i of list) {
-            const ddx = x - samples[i].x, ddz = z - samples[i].z;
-            const d2 = ddx * ddx + ddz * ddz;
-            if (d2 < best) { best = d2; bi = i; }
-          }
-        }
+// Schnelle, exakte Suche nach dem nächsten Bahnpunkt:
+// Für jedes grobe Rasterfeld werden vorab nur die Bahnpunkte gemerkt, die überhaupt
+// der nächste sein können (Abstand ≤ kleinster Abstand zur Feldmitte + Felddiagonale).
+function makeNearest(samples, minX, minZ, maxX, maxZ) {
+  const C = 32, half = C * Math.SQRT2;
+  const gx = Math.ceil((maxX - minX) / C) + 1, gz = Math.ceil((maxZ - minZ) / C) + 1;
+  const cand = new Array(gx * gz);
+  const dist = new Float32Array(samples.length);
+  for (let j = 0; j < gz; j++) {
+    for (let i = 0; i < gx; i++) {
+      const cx = minX + (i + 0.5) * C, cz = minZ + (j + 0.5) * C;
+      let dmin = Infinity;
+      for (let k = 0; k < samples.length; k++) {
+        const d = Math.hypot(cx - samples[k].x, cz - samples[k].z);
+        dist[k] = d;
+        if (d < dmin) dmin = d;
       }
-      if (bi >= 0 && Math.sqrt(best) <= ring * BUCKET) break;
+      const list = [];
+      for (let k = 0; k < samples.length; k++) if (dist[k] <= dmin + half) list.push(k);
+      cand[j * gx + i] = list;
     }
-    if (bi < 0) {   // sehr weit weg: alle prüfen
-      for (let i = 0; i < samples.length; i++) {
-        const ddx = x - samples[i].x, ddz = z - samples[i].z;
-        const d2 = ddx * ddx + ddz * ddz;
-        if (d2 < best) { best = d2; bi = i; }
-      }
+  }
+  return function nearest(x, z) {
+    const i = Math.min(gx - 1, Math.max(0, Math.floor((x - minX) / C)));
+    const j = Math.min(gz - 1, Math.max(0, Math.floor((z - minZ) / C)));
+    let best = Infinity, bi = 0;
+    for (const k of cand[j * gx + i]) {
+      const dx = x - samples[k].x, dz = z - samples[k].z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) { best = d2; bi = k; }
     }
     return { d: Math.sqrt(best), smp: samples[bi] };
   };
@@ -86,7 +82,6 @@ function makeNearest(samples) {
 export function buildTerrain(track, mainPath, tunnels, palette) {
   const cfg = { ...DEFAULTS, ...(track.terrain || {}) };
   const samples = mainPath.samplePositions(cfg.sampleStep);
-  const nearest = makeNearest(samples);
   const frame = makeFrame();
   const tmp = new THREE.Vector3();
 
@@ -101,6 +96,7 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
     minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
   }
   minX -= cfg.margin; maxX += cfg.margin; minZ -= cfg.margin; maxZ += cfg.margin;
+  const nearest = makeNearest(samples, minX, minZ, maxX, maxZ);
   const cols = Math.ceil((maxX - minX) / cfg.cell) + 1;
   const rows = Math.ceil((maxZ - minZ) / cfg.cell) + 1;
   const count = cols * rows;
