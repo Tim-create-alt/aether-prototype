@@ -111,6 +111,7 @@
   .mode-btn.active { background: rgba(67,198,245,.3); border-color: var(--cyan); font-weight: 700; }
   #ov-mode-desc { font-size: 13px; color: var(--muted); min-height: 1.4em; }
   .warn { color: #ffd29a; font-size: 13px; margin-top: 6px; }
+  .best { margin-top: 8px; font-size: 14px; color: var(--green); font-variant-numeric: tabular-nums; }
 
   /* ---------- Debug-Panel ---------- */
   #debug { position: fixed; top: calc(var(--sa-top) + 58px); right: calc(var(--sa-right) + 12px); z-index: 6;
@@ -237,6 +238,20 @@ const CONFIG = {
   noticeDuration: 4,       // Sekunden für Hinweise (z. B. Sensoren abgelehnt)
   fogNear: 30,
   fogFar: 230,
+  boostFovAdd: 8,          // Grad zusätzliches Sichtfeld bei vollem Boost
+  shakeDuration: 0.45,     // Sekunden Kamerawackeln beim Crash
+  shakeAngle: 1.8,         // Grad maximale Wackel-Auslenkung
+  crashParticles: 90,      // Anzahl Funken beim Crash
+  crashParticleSpeed: 22,  // Einheiten pro Sekunde
+  crashParticleLife: 1.1,  // Sekunden
+  gatePulseFrequency: 1.6, // Pulse pro Sekunde (nächstes Gate)
+  gatePulseScale: 0.06,    // max. Vergrößerung beim Pulsieren
+  gatePulseMinOpacity: 0.6,
+  adaptiveResolution: true,// Auflösung senken, wenn die Bildrate einbricht
+  targetFps: 55,           // darunter wird die Auflösung gesenkt
+  minPixelRatio: 1,
+  pixelRatioStep: 0.25,
+  fpsCheckInterval: 2,     // Sekunden zwischen den Prüfungen
   tiltSmoothing: 12,       // Glättung der Sensorwerte (höher = direkter)
   joystickRadius: 60,      // Pixel (Touch-Joystick)
   joystickDeadzone: 0.12   // Anteil des Radius ohne Wirkung (Touch-Joystick)
@@ -295,7 +310,9 @@ const STYLE = {
   ambientIntensity: 0.55,
   sunIntensity: 1.1,
   cameraNear: 0.1,
-  cameraFar: 600,
+  cameraFarMargin: 20,     // Kamera sieht nur bis knapp hinter den Nebel (spart Zeichenarbeit)
+  crashColor: 0xffa040,
+  crashParticleSize: 0.22,
   engineBoostScale: 1.2,
   flashOpacity: 0.55,
   fpsInterval: 0.5         // Sekunden zwischen FPS-Aktualisierungen
@@ -337,8 +354,11 @@ const TRACK = {
    SCENE SETUP
    ========================================================================== */
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// Kantenglättung nur auf Bildschirmen mit niedriger Pixeldichte – auf Retina kostet sie viel und bringt wenig
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 2, powerPreference: 'high-performance' });
+const maxPixelRatio = Math.min(devicePixelRatio, 2);
+let currentPixelRatio = maxPixelRatio;
+renderer.setPixelRatio(currentPixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
@@ -440,6 +460,16 @@ const boosts = TRACK.boosts.map(def => {
   scene.add(finish);
 }
 
+// Statische Objekte: Matrizen einmal berechnen statt in jedem Frame (Gates bewegen/pulsieren und bleiben dynamisch)
+{
+  const gateMeshes = new Set(gates.map(g => g.mesh));
+  scene.traverse(obj => {
+    if (obj === scene || gateMeshes.has(obj)) return;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
+  });
+}
+
 /* ==========================================================================
    SHIP – aus Grundformen, Spitze zeigt nach −Z
    ========================================================================== */
@@ -495,11 +525,79 @@ shipBody.add(engineGlow);
 
 const shipVel = { x: 0, y: 0 };
 
+// Crash-Splitter: vorab angelegte, instanzierte Mini-Geometrie (ein Draw-Call, keine Texturen)
+const crashFx = (() => {
+  const count = CONFIG.crashParticles;
+  const geo = new THREE.OctahedronGeometry(STYLE.crashParticleSize, 0);
+  const mat = new THREE.MeshBasicMaterial({ color: STYLE.crashColor, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending });
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;   // Positionen ändern sich laufend
+  mesh.visible = false;
+  scene.add(mesh);
+  return {
+    mesh, mat, life: 0,
+    positions: new Float32Array(count * 3),
+    velocities: new Float32Array(count * 3),
+    sizes: new Float32Array(count),
+    dummy: new THREE.Object3D()
+  };
+})();
+
+function spawnCrashFx(origin) {
+  const { positions, velocities, sizes } = crashFx;
+  for (let i = 0; i < CONFIG.crashParticles; i++) {
+    // zufällige Richtung auf der Kugel, zufällige Geschwindigkeit und Größe
+    const u = Math.random() * 2 - 1, phi = Math.random() * 2 * Math.PI, s = Math.sqrt(1 - u * u);
+    const speed = CONFIG.crashParticleSpeed * (0.3 + Math.random() * 0.7);
+    velocities[i * 3] = s * Math.cos(phi) * speed;
+    velocities[i * 3 + 1] = s * Math.sin(phi) * speed;
+    velocities[i * 3 + 2] = u * speed;
+    positions[i * 3] = origin.x;
+    positions[i * 3 + 1] = origin.y;
+    positions[i * 3 + 2] = origin.z;
+    sizes[i] = 0.4 + Math.random() * 0.6;
+  }
+  crashFx.life = CONFIG.crashParticleLife;
+  crashFx.mesh.visible = true;
+  writeCrashFx(1);
+}
+
+function writeCrashFx(t) {   // t: verbleibender Anteil der Lebenszeit (1 … 0)
+  const { positions, sizes, dummy, mesh } = crashFx;
+  for (let i = 0; i < sizes.length; i++) {
+    dummy.position.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+    dummy.rotation.set(i, i * 2, (1 - t) * i);      // taumelnde Splitter
+    dummy.scale.setScalar(sizes[i] * t);            // schrumpfen beim Verglühen
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  crashFx.mat.opacity = t;
+}
+
+function updateCrashFx(dt) {
+  if (crashFx.life <= 0) return;
+  crashFx.life = Math.max(0, crashFx.life - dt);
+  const { positions, velocities } = crashFx;
+  for (let i = 0; i < positions.length; i++) positions[i] += velocities[i] * dt;
+  writeCrashFx(crashFx.life / CONFIG.crashParticleLife);
+  if (crashFx.life === 0) crashFx.mesh.visible = false;
+}
+
+function clearCrashFx() {
+  crashFx.life = 0;
+  crashFx.mesh.visible = false;
+}
+
 /* ==========================================================================
    CAMERA – weiche Third-Person-Verfolgerkamera
    ========================================================================== */
-const camera = new THREE.PerspectiveCamera(CONFIG.baseFov, innerWidth / innerHeight, STYLE.cameraNear, STYLE.cameraFar);
+const camera = new THREE.PerspectiveCamera(CONFIG.baseFov, innerWidth / innerHeight, STYLE.cameraNear,
+  CONFIG.fogFar + STYLE.cameraFarMargin);
 const camLookTarget = new THREE.Vector3();
+let shakeTimer = 0;
 
 function snapCamera() {
   camera.position.set(
@@ -519,12 +617,30 @@ function updateCamera(dt) {
   camLookTarget.set(ship.position.x, ship.position.y, ship.position.z - CONFIG.cameraLookAhead);
   camera.lookAt(camLookTarget);
   camera.rotateZ(shipBody.rotation.z * CONFIG.cameraRoll);   // leicht mitrollen
+
+  // Kamerawackeln beim Crash (klingt linear ab)
+  if (shakeTimer > 0) {
+    shakeTimer = Math.max(0, shakeTimer - dt);
+    const amount = (shakeTimer / CONFIG.shakeDuration) * CONFIG.shakeAngle * DEG;
+    camera.rotateX((Math.random() * 2 - 1) * amount);
+    camera.rotateY((Math.random() * 2 - 1) * amount);
+  }
+
+  // Sichtfeld weitet sich proportional zum Boost
+  const boostRange = CONFIG.boostMultiplier - 1;
+  const boostAmount = boostRange > 0 ? clamp((game.speedMult - 1) / boostRange, 0, 1) : 0;
+  const fov = CONFIG.baseFov + boostAmount * CONFIG.boostFovAdd;
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
 }
 
 function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  joystickCenter = null;   // neu messen (INPUT)
 }
 addEventListener('resize', onResize);
 
@@ -670,6 +786,8 @@ const touchInput = { x: 0, y: 0 };
 const joystickEl = document.getElementById('joystick');
 const joystickKnob = document.getElementById('joystick-knob');
 joystickEl.style.width = joystickEl.style.height = `${CONFIG.joystickRadius * 2}px`;
+let joystickCenter = null;   // wird beim ersten Gebrauch gemessen und bei Größenänderung verworfen
+let lastKnob = '';
 
 function onTouchStart(e) {
   e.preventDefault();
@@ -706,16 +824,19 @@ function readTouch() {
     let t = null;
     for (const s of touches.values()) if (s.startX < half) { t = s; break; }
     if (t) {
-      const r = joystickEl.getBoundingClientRect();
-      let dx = (t.x - (r.left + r.width / 2)) / CONFIG.joystickRadius;
-      let dy = ((r.top + r.height / 2) - t.y) / CONFIG.joystickRadius;
+      if (!joystickCenter) {
+        const r = joystickEl.getBoundingClientRect();
+        joystickCenter = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      let dx = (t.x - joystickCenter.x) / CONFIG.joystickRadius;
+      let dy = (joystickCenter.y - t.y) / CONFIG.joystickRadius;
       const len = Math.hypot(dx, dy);
       if (len > 1) { dx /= len; dy /= len; }
       knobX = dx; knobY = dy;
       if (len >= CONFIG.joystickDeadzone) { touchInput.x = dx; touchInput.y = dy; }
     }
-    joystickKnob.style.transform =
-      `translate(${knobX * CONFIG.joystickRadius}px, ${-knobY * CONFIG.joystickRadius}px)`;
+    const knob = `translate(${(knobX * CONFIG.joystickRadius).toFixed(1)}px, ${(-knobY * CONFIG.joystickRadius).toFixed(1)}px)`;
+    if (knob !== lastKnob) { lastKnob = knob; joystickKnob.style.transform = knob; }
   }
 }
 const KEYMAP = {
@@ -786,10 +907,16 @@ function resetGame() {
   ship.position.set(0, 0, 0);
   shipVel.x = 0; shipVel.y = 0;
   shipBody.rotation.set(0, 0, 0);
+  shipBody.visible = true;
+  engineGlow.scale.setScalar(1);
+  clearCrashFx();
+  shakeTimer = 0;
   for (const g of gates) {
     g.state = 'pending';
     g.fade = 0;
     g.mesh.visible = true;
+    g.mesh.scale.setScalar(1);
+    g.look = '';
   }
   updateGatePositions(0);
   updateGateVisuals(0);
@@ -853,21 +980,38 @@ function nextGate() {
   return best;
 }
 
+// Farbe nur setzen, wenn sich der Zustand ändert (spart Arbeit pro Frame)
+function setGateLook(g, look, color, opacity) {
+  if (g.look !== look) {
+    g.look = look;
+    g.mat.color.setHex(color);
+    g.mat.opacity = opacity;
+    g.mesh.scale.setScalar(1);
+  }
+}
+
+let pulseTime = 0;
 function updateGateVisuals(dt) {
+  pulseTime += dt;
   const next = nextGate();
   for (const g of gates) {
     if (g.state === 'pending') {
-      const isNext = g === next;
-      g.mat.color.setHex(isNext ? STYLE.gateNext : STYLE.gate);
-      g.mat.opacity = isNext ? 1 : STYLE.gateOpacity;
+      if (g === next) {
+        setGateLook(g, 'next', STYLE.gateNext, 1);
+        // nächstes Gate pulsiert: Helligkeit und Größe
+        const pulse = 0.5 + 0.5 * Math.sin(pulseTime * 2 * Math.PI * CONFIG.gatePulseFrequency);
+        g.mat.opacity = CONFIG.gatePulseMinOpacity + (1 - CONFIG.gatePulseMinOpacity) * pulse;
+        g.mesh.scale.setScalar(1 + CONFIG.gatePulseScale * pulse);
+      } else {
+        setGateLook(g, 'pending', STYLE.gate, STYLE.gateOpacity);
+      }
     } else if (g.state === 'passed') {
+      setGateLook(g, 'passed', STYLE.gatePassed, 1);
       g.fade = Math.max(0, g.fade - dt);
-      g.mat.color.setHex(STYLE.gatePassed);
       g.mat.opacity = g.fade / CONFIG.gateFadeTime;
       g.mesh.visible = g.fade > 0;
     } else if (g.state === 'missed') {
-      g.mat.color.setHex(STYLE.gateMissed);
-      g.mat.opacity = STYLE.gateMissedOpacity;
+      setGateLook(g, 'missed', STYLE.gateMissed, STYLE.gateMissedOpacity);
     }
   }
 }
@@ -948,6 +1092,9 @@ function checkFinish(pos) {
 function crash(reason) {
   game.state = 'crashed';
   if (navigator.vibrate) { try { navigator.vibrate(200); } catch (_) { /* ignorieren */ } }
+  shipBody.visible = false;      // Schiff zerbricht in Funken
+  spawnCrashFx(ship.position);
+  shakeTimer = CONFIG.shakeDuration;
   flashScreen();
   showOverlay({
     title: 'CRASH', titleClass: 'crash', sub: reason, body: '',
@@ -1021,8 +1168,6 @@ function update(dt) {
   if (game.state === 'running') checkCorridor(ship.position);
   if (game.state === 'running') checkBoosts(ship.position);
   if (game.state === 'running') checkFinish(ship.position);
-
-  updateGateVisuals(dt);
 }
 
 /* ==========================================================================
@@ -1119,7 +1264,8 @@ function showStartScreen() {
     .map(([m, def]) => `<button class="mode-btn" data-mode="${m}">${def.label}</button>`).join('');
   showOverlay({
     title: 'AETHER', sub: 'Prototyp v0.1',
-    body: `<div class="modes">${modeButtons}</div><div id="ov-mode-desc"></div>`,
+    body: `<div class="modes">${modeButtons}</div><div id="ov-mode-desc"></div>` +
+          (loadBestTime() !== null ? `<div class="best">Bestzeit ${TRACK.name}: ${formatTime(loadBestTime())}</div>` : ''),
     button: 'Start',
     hint: isTouchDevice ? 'Halte das iPhone beim Start so, wie du fliegen willst.'
                         : 'oder Leertaste · Pfeiltasten/WASD steuern · P Pause · Tab Debug'
@@ -1138,6 +1284,7 @@ function onControlModeChanged() {
   const select = document.getElementById('dbg-mode');
   if (select) select.value = controlMode;
   joystickEl.hidden = controlMode !== 'C';
+  joystickCenter = null;
   updateModeWarning();
 }
 
@@ -1201,6 +1348,10 @@ function buildDebugPanel() {
   fpsLine.className = 'line';
   fpsLine.innerHTML = '<span>FPS</span><span id="dbg-fps">–</span>';
   root.appendChild(fpsLine);
+  const resLine = document.createElement('div');
+  resLine.className = 'line';
+  resLine.innerHTML = '<span>Auflösung (Pixel Ratio)</span><span id="dbg-res">–</span>';
+  root.appendChild(resLine);
 
   let currentGroup = null;
   for (const [key, range] of Object.entries(CONFIG_RANGES)) {
@@ -1336,8 +1487,28 @@ function updateFps(rawDt) {
   fpsFrames++;
   fpsTime += rawDt;
   if (fpsTime >= STYLE.fpsInterval) {
-    if (!el.debug.hidden) fpsEl.textContent = Math.round(fpsFrames / fpsTime);
+    if (!el.debug.hidden) {
+      fpsEl.textContent = Math.round(fpsFrames / fpsTime);
+      resEl.textContent = `${currentPixelRatio.toFixed(2)} / ${maxPixelRatio.toFixed(2)}`;
+    }
     fpsFrames = 0; fpsTime = 0;
+  }
+}
+const resEl = document.getElementById('dbg-res');
+
+// Wenn die Bildrate im Flug dauerhaft zu niedrig ist, Auflösung schrittweise senken (nie wieder erhöhen,
+// damit sie nicht hin und her springt)
+let perfFrames = 0, perfTime = 0;
+function adaptResolution(rawDt) {
+  if (!CONFIG.adaptiveResolution || game.state !== 'running') { perfFrames = 0; perfTime = 0; return; }
+  perfFrames++;
+  perfTime += rawDt;
+  if (perfTime < CONFIG.fpsCheckInterval) return;
+  const fps = perfFrames / perfTime;
+  perfFrames = 0; perfTime = 0;
+  if (fps < CONFIG.targetFps && currentPixelRatio > CONFIG.minPixelRatio) {
+    currentPixelRatio = Math.max(CONFIG.minPixelRatio, currentPixelRatio - CONFIG.pixelRatioStep);
+    renderer.setPixelRatio(currentPixelRatio);
   }
 }
 
@@ -1357,10 +1528,13 @@ function frame(now) {
   updateSensors(dt);
   readInput();
   update(dt);
+  updateGateVisuals(game.state === 'paused' ? 0 : dt);
+  updateCrashFx(dt);
   updateCamera(dt);
   updateHud(dt);
   updateSensorDisplay();
   updateFps(rawDt);
+  adaptResolution(rawDt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
