@@ -2,3 +2,9 @@
 AETHER_Game_Concept.pdf
 AETHER_Prototyp_Anweisungen.md
 .DS_Store
+
+# Referenzbilder (nicht veröffentlichen)
+*.jpg
+*.jpeg
+*.png
+*.heic
