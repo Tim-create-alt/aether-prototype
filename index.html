@@ -68,6 +68,25 @@
     border-radius: 50%; background: rgba(67,198,245,.35); border: 1px solid var(--cyan);
     box-shadow: 0 0 12px rgba(67,198,245,.5); }
 
+  /* ---------- Boost-Button & Ladeanzeige ---------- */
+  #boost-ui { position: fixed; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    right: calc(var(--sa-right) + 22px); bottom: calc(var(--sa-bottom) + 24px); }
+  #boost-pips { display: flex; gap: 4px; }
+  #boost-pips .pip { width: 12px; height: 6px; border-radius: 2px;
+    background: rgba(60,255,138,.12); border: 1px solid rgba(60,255,138,.4); }
+  #boost-pips .pip.on { background: var(--green); box-shadow: 0 0 6px rgba(60,255,138,.8); }
+  #boost-time { width: 76px; height: 3px; border-radius: 2px; background: rgba(60,255,138,.12); overflow: hidden; }
+  #boost-time-fill { height: 100%; width: 0%; background: var(--green); box-shadow: 0 0 6px var(--green); }
+  #boost-btn { width: 76px; height: 76px; border-radius: 50%; cursor: pointer; touch-action: none;
+    font: inherit; font-size: 13px; font-weight: 800; letter-spacing: 1px; color: var(--text);
+    border: 2px solid var(--green); background: rgba(60,255,138,.22); box-shadow: 0 0 16px rgba(60,255,138,.45);
+    -webkit-user-select: none; user-select: none; transition: transform .08s, opacity .15s; }
+  #boost-btn.empty { opacity: .35; box-shadow: none; background: rgba(60,255,138,.06); }
+  #boost-btn.active { background: rgba(60,255,138,.45); box-shadow: 0 0 26px rgba(60,255,138,.9); }
+  #boost-btn:active { transform: scale(.94); }
+  #boost-key { display: block; font-size: 10px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+  .touch #boost-key { display: none; }
+
   /* ---------- Hochformat-Hinweis ---------- */
   #rotate { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 14px;
     align-items: center; justify-content: center; background: var(--bg); text-align: center; padding: 24px; }
@@ -148,6 +167,8 @@
     #ov-body { margin-bottom: 12px; line-height: 1.4; }
     #ov-button { font-size: 16px; padding: 8px 26px; }
     #debug { width: 260px; font-size: 12px; }
+    #boost-btn { width: 66px; height: 66px; font-size: 12px; }
+    #boost-time { width: 66px; }
   }
 </style>
 <script type="importmap">
@@ -170,6 +191,12 @@
 </div>
 
 <div id="joystick" hidden><div id="joystick-knob"></div></div>
+
+<div id="boost-ui">
+  <div id="boost-pips"></div>
+  <div id="boost-time"><div id="boost-time-fill"></div></div>
+  <button id="boost-btn" aria-label="Boost">BOOST<span id="boost-key">Taste B</span></button>
+</div>
 
 <div id="flash"></div>
 
@@ -220,6 +247,7 @@ const CONFIG = {
   missPenalty: 2,          // Sekunden
   boostMultiplier: 1.6,
   boostDuration: 1.5,
+  boostMaxCharges: 5,      // so viele Boost-Ladungen lassen sich speichern (1 pro perfektem Gate)
 
   // Sensoren
   tiltSensitivity: 1.0,
@@ -813,6 +841,12 @@ canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
 // iOS: Pinch-Zoom-Gesten unterbinden
 document.addEventListener('gesturestart', e => e.preventDefault());
 
+// Boost-Button: reagiert sofort beim Berühren (kein Klick-Verzug), auch während ein Finger am Joystick ist
+const boostBtn = document.getElementById('boost-btn');
+boostBtn.addEventListener('pointerdown', e => { e.preventDefault(); useBoostCharge(); });
+boostBtn.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+if (isTouchDevice) document.body.classList.add('touch');
+
 function readTouch() {
   touchInput.x = 0;
   touchInput.y = 0;
@@ -853,6 +887,7 @@ addEventListener('keydown', e => {
   if (dir) { keys[dir] = true; e.preventDefault(); return; }
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) onActionKey(); return; }
   if (e.code === 'KeyP')  { if (!e.repeat) togglePause(); return; }
+  if (e.code === 'KeyB')  { if (!e.repeat) useBoostCharge(); return; }
   if (e.code === 'Tab')   { e.preventDefault(); if (!e.repeat) toggleDebug(); }
 });
 addEventListener('keyup', e => {
@@ -891,6 +926,8 @@ const game = {
   combo: 0,
   bestCombo: 0,
   boostTimer: 0,
+  boostPeak: 0,            // längste Restzeit des laufenden Boosts (für die Anzeige)
+  boostCharges: 0,         // gesammelte Boost-Ladungen
   speedMult: 1,
   inBoost: false
 };
@@ -902,7 +939,7 @@ function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 function resetGame() {
   Object.assign(game, {
     runTime: 0, penalty: 0, errors: 0, passed: 0, perfect: 0,
-    combo: 0, bestCombo: 0, boostTimer: 0, speedMult: 1, inBoost: false
+    combo: 0, bestCombo: 0, boostTimer: 0, boostPeak: 0, boostCharges: 0, speedMult: 1, inBoost: false
   });
   ship.position.set(0, 0, 0);
   shipVel.x = 0; shipVel.y = 0;
@@ -1048,7 +1085,12 @@ function passGate(g, perfect) {
     game.perfect++;
     game.combo++;
     game.bestCombo = Math.max(game.bestCombo, game.combo);
-    showFeedback('PERFEKT', 'perfect');
+    if (game.boostCharges < CONFIG.boostMaxCharges) {
+      game.boostCharges++;
+      showFeedback('PERFEKT +1 BOOST', 'perfect');
+    } else {
+      showFeedback('PERFEKT', 'perfect');
+    }
   } else {
     game.combo = 0;
   }
@@ -1080,9 +1122,25 @@ function checkBoosts(pos) {
   for (const b of boosts) if (b.box.containsPoint(pos)) inside = true;
   if (inside) {
     if (!game.inBoost) showFeedback('BOOST', 'boost');
-    game.boostTimer = CONFIG.boostDuration;   // läuft ab dem Verlassen der Zone ab
+    // läuft ab dem Verlassen der Zone ab; ein längerer, gesammelter Boost wird nicht verkürzt
+    setBoostTimer(Math.max(game.boostTimer, CONFIG.boostDuration));
   }
   game.inBoost = inside;
+}
+
+function setBoostTimer(t) {
+  if (game.boostTimer <= 0) game.boostPeak = 0;   // neuer Boost beginnt
+  game.boostTimer = t;
+  game.boostPeak = Math.max(game.boostPeak, t);
+}
+
+// Eine gesammelte Ladung einsetzen: verlängert den Boost um boostDuration.
+// Mehrmals schnell drücken = alles auf einmal (lange Boost-Phase), einzeln = nacheinander.
+function useBoostCharge() {
+  if (game.state !== 'running' || game.boostCharges <= 0) return;
+  game.boostCharges--;
+  setBoostTimer(game.boostTimer + CONFIG.boostDuration);
+  if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) { /* ignorieren */ } }
 }
 
 function checkFinish(pos) {
@@ -1248,6 +1306,38 @@ function updateHud(dt) {
     noticeTimer = Math.max(0, noticeTimer - dt);
     el.notice.style.opacity = Math.min(1, noticeTimer);
   }
+
+  updateBoostUi();
+}
+
+// ---------- Boost-Anzeige ----------
+const boostPips = [];
+{
+  const container = document.getElementById('boost-pips');
+  for (let i = 0; i < CONFIG.boostMaxCharges; i++) {
+    const pip = document.createElement('div');
+    pip.className = 'pip';
+    container.appendChild(pip);
+    boostPips.push(pip);
+  }
+}
+const boostTimeFill = document.getElementById('boost-time-fill');
+
+function updateBoostUi() {
+  const charges = game.boostCharges;
+  if (hudCache.charges !== charges) {
+    hudCache.charges = charges;
+    boostPips.forEach((pip, i) => pip.classList.toggle('on', i < charges));
+  }
+  const active = game.boostTimer > 0;
+  const look = active ? 'active' : charges > 0 ? 'ready' : 'empty';
+  if (hudCache.boostLook !== look) {
+    hudCache.boostLook = look;
+    boostBtn.className = look;
+  }
+  const remaining = active && game.boostPeak > 0 ? game.boostTimer / game.boostPeak : 0;
+  const width = `${(remaining * 100).toFixed(1)}%`;
+  if (hudCache.boostTime !== width) { hudCache.boostTime = width; boostTimeFill.style.width = width; }
 }
 
 // Kleiner Hinweis oben (z. B. Sensoren abgelehnt)
