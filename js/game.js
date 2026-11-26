@@ -101,7 +101,8 @@ function placeShip() {
 }
 
 function cameraCtx() {
-  return { path: path(), s: game.s, x: game.x, y: game.y, bank: game.bank, speedMult: game.speedMult };
+  return { path: path(), s: game.s, x: game.x, y: game.y, bank: game.bank, speedMult: game.speedMult,
+    tunnels: level.tunnels, shipPos: ctx.ship.root.position };
 }
 
 // ---------- Checkpoints ----------
@@ -202,7 +203,7 @@ export function update(dt) {
 
   // Kollisionen & Ereignisse
   if (game.tunnel) {
-    if (Math.hypot(game.x, game.y) > game.tunnel.def.radius - CONFIG.shipRadius) crash('Tunnelwand berührt');
+    if (Math.hypot(game.x, game.y) > game.tunnel.def.radius - CONFIG.shipRadius) crash('Höhlenwand berührt');
   } else {
     if (!exited) checkGates(prevMainS, prevX, prevY);
     checkCheckpoints(exited ? game.s : prevMainS);
@@ -312,8 +313,16 @@ function sphereBoxHit(def, inflate = 0) {
   return Math.hypot(dx - cx, dy - cy, ds - cz) < CONFIG.shipRadius + inflate;
 }
 
+// Felsbrocken: Ellipsoid mit den Halbachsen w/2, h/2, d/2 (passt zur sichtbaren Felsform)
 function checkObstacles() {
-  for (const o of level.obstacles) if (sphereBoxHit(o.def)) { crash('Hindernis getroffen'); return; }
+  const sr = CONFIG.shipRadius;
+  for (const o of level.obstacles) {
+    const d = o.def;
+    const ex = (game.x - (d.x || 0)) / (d.w / 2 + sr);
+    const ey = (game.y - (d.y || 0)) / (d.h / 2 + sr);
+    const ez = (game.s - d.s) / (d.d / 2 + sr);
+    if (ex * ex + ey * ey + ez * ez < 1) { crash('Felsen getroffen'); return; }
+  }
 }
 
 function checkMeteors() {
@@ -341,8 +350,10 @@ function checkTunnelWalls() {
     const along = dx * t.path.dir.x + dy * t.path.dir.y + dz * t.path.dir.z;
     if (along < 0 || along > t.length) continue;
     const rx = dx - t.path.dir.x * along, ry = dy - t.path.dir.y * along, rz = dz - t.path.dir.z * along;
+    // Außen an der Höhle vorbei: der Fels reicht je nach Richtung unterschiedlich weit
     const radial = Math.hypot(rx, ry, rz);
-    if (Math.abs(radial - t.def.radius) < sr + 0.2) { crash('Tunnelwand berührt'); return; }
+    if (radial < 0.001) continue;
+    if (radial < t.outerAt(rx / radial, ry / radial, rz / radial) + sr) { crash('Felswand berührt'); return; }
   }
 }
 

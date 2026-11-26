@@ -1,4 +1,4 @@
-// Strecke 4 – Planet (Vulkanhochland): enge Canyons, kleine Gates, zwei Tunnel-Abkürzungen.
+// Strecke 4 – Planet (Vulkanhochland): enge Canyons, kleine Gates, zwei Höhlen-Abkürzungen.
 import { buildPath } from './builder.js';
 
 const { points, marks: m } = buildPath([
@@ -38,11 +38,19 @@ export default {
   seed: 53,
   targetTime: 43,
   palette: {
-    background: 0x1a0c0c,
+    background: 0x3a1408,
+    skyTop: 0x0a0404,
+    hemiSky: 0xff9a5a,
+    hemiGround: 0x3a0a04,
     sunColor: 0xffb48a,
-    terrainLow: 0x1c0f10,
-    terrainMid: 0x4a1d1a,
-    terrainHigh: 0xff6a2a,
+    terrainLow: 0xc8401a,
+    terrainMid: 0x3a1a16,
+    terrainHigh: 0x2a1a1a,
+    terrainRock: 0x1a1010,
+    terrainCap: 0x6a6460,
+    strata: 0.14,
+    scatter: 'embers',
+    dustColor: 0xffa060,
     skyBody: { color: 0xff8a4a, radius: 42, direction: [0.7, 0.3, -1] }
   },
   path: points,
@@ -57,19 +65,19 @@ export default {
       { from: m.pre2, to: Infinity, type: 'canyon', width: 16 }
     ],
     peaks: [
-      { s: mid1, x: apex(45, 60, 55) + 10, radius: 60, height: 80 },
-      { s: mid2, x: -(apex(50, 60, 60) + 10), radius: 62, height: 85 }
+      { s: mid1, x: apex(45, 60, 55) + 13, radius: 60, height: 80 },
+      { s: mid2, x: -(apex(50, 60, 60) + 13), radius: 62, height: 85 }
     ]
   },
   tunnels: [
-    { from: m.bump1Start - 10, to: m.bump1End + 10, x: 10, y: 0, radius: 4.8 },
-    { from: m.bump2Start - 10, to: m.bump2End + 10, x: -10, y: 0, radius: 4.8 }
+    { from: m.bump1Start - 10, to: m.bump1End + 10, x: 13, y: 0, radius: 4.8 },
+    { from: m.bump2Start - 10, to: m.bump2End + 10, x: -13, y: 0, radius: 4.8 }
   ],
   checkpoints: [{ s: m.pre1 + 30 }, { s: m.mid + 30 }, { s: m.pre2 + 40 }, { s: m.post + 40 }],
   gates: [
     { s: 80, x: 0, y: 0, radius: 5 },
     { s: 170, x: -5, y: 2, radius: 4.5 },
-    { s: m.pre1 + 60, x: 4, y: -2, radius: 4.5 },
+    { s: m.pre1 + 15, x: 1, y: -2, radius: 4.5 },
     { s: m.bump1Start + 60, x: -2, y: 2, radius: 4.5 },
     { s: mid1, x: 3, y: 0, radius: 4.5, type: 'moving', axis: 'y', amplitude: 3, frequency: 0.55 },
     { s: m.bump1End - 55, x: 0, y: -2, radius: 4.5 },

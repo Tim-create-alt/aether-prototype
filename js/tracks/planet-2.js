@@ -32,11 +32,19 @@ export default {
   seed: 23,
   targetTime: 42,
   palette: {
-    background: 0x0e1a2c,
+    background: 0x2a4a68,
+    skyTop: 0x050c1c,
+    hemiSky: 0xcfe8ff,
+    hemiGround: 0x10243a,
     sunColor: 0xd8f0ff,
-    terrainLow: 0x16304a,
-    terrainMid: 0x3f7a9c,
-    terrainHigh: 0xe6f4ff,
+    terrainLow: 0x9fc4dc,
+    terrainMid: 0x4f7f9f,
+    terrainHigh: 0x8fb4cc,
+    terrainRock: 0x243a50,
+    terrainCap: 0xf2f8ff,
+    strata: 0.06,
+    scatter: 'crystals',
+    dustColor: 0xffffff,
     skyBody: { color: 0xa9d8ff, radius: 30, direction: [-0.6, 0.4, -1] }
   },
   path: points,
@@ -50,9 +58,9 @@ export default {
       { from: m.pre + 40, to: m.esses, type: 'canyon', width: 19 },
       { from: m.esses, to: Infinity, type: 'canyon', width: 17 }
     ],
-    peaks: [{ s: bumpMid, x: -(apex + 11), radius: 70, height: 75 }]
+    peaks: [{ s: bumpMid, x: -(apex + 14), radius: 70, height: 75 }]
   },
-  tunnels: [{ from: m.bumpStart - 12, to: m.bumpEnd + 12, x: -11, y: 0, radius: 5.2 }],
+  tunnels: [{ from: m.bumpStart - 12, to: m.bumpEnd + 12, x: -14, y: 0, radius: 5.2 }],
   checkpoints: [{ s: m.bigLeft + 30 }, { s: m.pre + 30 }, { s: m.bumpEnd + 40 }, { s: m.final + 20 }],
   gates: [
     { s: 90, x: 0, y: 0, radius: 5.5 },

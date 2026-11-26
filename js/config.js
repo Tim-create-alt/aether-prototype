@@ -104,9 +104,11 @@ export const STYLE = {
   finish: 0xffffff,
   finishBar: 0.35,
   finishOpacity: 0.06,
-  tunnelWall: 0x1a2533,
-  tunnelRib: 0x43c6f5,
-  tunnelRibSpacing: 14,
+  caveThickness: 3.2,      // Felsdicke der Höhlenwand (Meter)
+  caveRoughness: 0.22,     // Unregelmäßigkeit der Höhlenwand (Anteil des Radius, nur nach außen)
+  caveCrystal: 0x5fe6ff,
+  caveCrystalSpacing: 5,   // ein Kristallpaar alle n Meter
+  caveGlow: 0.16,          // Eigenleuchten der Höhlenwände (sonst wäre es innen fast schwarz)
   crashColor: 0xffa040,
   crashParticleSize: 0.22,
   engineBoostScale: 1.2,
@@ -120,25 +122,39 @@ export const STYLE = {
 export const WORLDS = {
   planet: {
     label: 'Planet',
-    background: 0x1c1030,
+    background: 0x3a1c3a,      // Horizont (Nebelfarbe)
+    skyTop: 0x0c0718,          // Zenit
     fogNear: 60,
     fogFar: 430,
-    ambient: 0.55,
+    ambient: 0.5,
+    hemiSky: 0xffc9a0,
+    hemiGround: 0x2a1020,
     sunColor: 0xffd9b0,
-    sunIntensity: 1.5,
+    sunIntensity: 1.6,
     sunDirection: [-0.4, 0.8, 0.3],
-    terrainLow: 0x2a1640,
-    terrainMid: 0x6a2d5a,
-    terrainHigh: 0xd9774a,
+    terrainLow: 0x3a1c2a,      // Talboden / Sand
+    terrainMid: 0x8a3a3a,      // Hänge
+    terrainHigh: 0xd9774a,     // obere Lagen
+    terrainRock: 0x4a2630,     // steile Felswände
+    terrainCap: null,          // Schnee/Asche auf Gipfeln (optional)
+    strata: 0.12,              // Stärke der Gesteinsschichten
+    boulders: 260,
+    scatter: null,             // zusätzliche Deko: 'crystals' | 'embers'
+    dustColor: 0xffc9a0,
     stars: 500,
     skyBody: { color: 0xf0b37a, radius: 38, direction: [0.5, 0.35, -1] }
   },
   galaxy: {
     label: 'Galaxie',
     background: 0x050817,
+    skyTop: 0x02030a,
     fogNear: 90,
     fogFar: 420,
-    ambient: 0.5,
+    ambient: 0.45,
+    hemiSky: 0xa8c8ff,
+    hemiGround: 0x2a1840,
+    dustColor: 0x9fdcff,
+    milkyWay: true,
     sunColor: 0xcfe4ff,
     sunIntensity: 1.3,
     sunDirection: [0.5, 0.6, 0.4],

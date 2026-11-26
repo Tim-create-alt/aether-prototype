@@ -1,4 +1,4 @@
-// Strecke 1 – Planet: sanfter Einstieg. Canyon, Hügel, eine Tunnel-Abkürzung durch den Berg.
+// Strecke 1 – Planet: sanfter Einstieg. Canyon, Hügel, eine Höhlen-Abkürzung durch den Berg.
 import { buildPath } from './builder.js';
 
 const { points, marks: m } = buildPath([
@@ -38,10 +38,10 @@ export default {
       { from: m.pre + 60, to: m.lastTurn, type: 'canyon', width: 21 },
       { from: m.lastTurn, to: Infinity, type: 'hills', width: 24 }
     ],
-    // Berg in der Kurve: liegt genau auf der Tunnellinie (Scheitel ≈ 104 m links der Linie)
-    peaks: [{ s: bumpMid, x: 104 + 11, radius: 75, height: 70 }]
+    // Berg in der Kurve: liegt genau auf der Höhlenlinie (Scheitel ≈ 104 m links der Hauptlinie)
+    peaks: [{ s: bumpMid, x: 104 + 14, radius: 75, height: 70 }]
   },
-  tunnels: [{ from: m.bumpStart - 12, to: m.bumpEnd + 12, x: 11, y: 0, radius: 5.5 }],
+  tunnels: [{ from: m.bumpStart - 12, to: m.bumpEnd + 12, x: 14, y: 0, radius: 5.5 }],
   checkpoints: [{ s: m.hills + 20 }, { s: m.pre + 40 }, { s: m.bumpEnd + 45 }],
   gates: [
     { s: 110, x: 0, y: 0, radius: 6 },

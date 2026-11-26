@@ -23,7 +23,8 @@ export default {
   seed: 71,
   targetTime: 32.5,
   palette: {
-    background: 0x0b0516,
+    background: 0x120822,
+    skyTop: 0x030108,
     nebula: [0x8a2a7a, 0x2a3a9a, 0x7a2a3a],
     meteorColor: 0x7a6a8a,
     skyBody: { color: 0xff7ad0, radius: 30, direction: [0.5, 0.45, -1] }

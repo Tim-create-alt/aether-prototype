@@ -67,6 +67,12 @@ export function makeNoise2D(seed) {
   };
 }
 
+// 3D-ähnliches Rauschen aus zwei 2D-Ebenen (für Felsformen ohne Nahtstellen)
+export function makeNoise3D(seed) {
+  const a = makeNoise2D(seed), b = makeNoise2D(seed + 17), c = makeNoise2D(seed + 31);
+  return (x, y, z) => (a(x, y) + b(y + 3.1, z) + c(z + 7.7, x)) / 3;
+}
+
 // Fraktales Rauschen aus mehreren Oktaven (0…1)
 export function fbm(noise, x, y, octaves = 4) {
   let amp = 0.5, freq = 1, sum = 0, norm = 0;

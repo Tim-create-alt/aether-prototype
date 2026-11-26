@@ -4,14 +4,34 @@ import { CONFIG, STYLE, WORLDS } from './config.js';
 import { mulberry32 } from './util.js';
 import { TrackPath, LinePath, makeFrame, frameQuaternion } from './path.js';
 import { buildTerrain } from './terrain.js';
+import { buildCave, caveMaxOuter, makeOuterAt } from './cave.js';
+import { rockGeometry, rockVariants, scatterRocks } from './rocks.js';
 
 const DEFAULT_CORRIDOR = { x: 16, up: 12, down: 12 };
 
+// Weicher, runder Leuchtpunkt für Partikel (im Code erzeugt, keine Bilddatei)
+let softDot = null;
+function getSoftDot() {
+  if (softDot) return softDot;
+  const size = 32, data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - size / 2 + 0.5, y - size / 2 + 0.5) / (size / 2);
+      const a = Math.max(0, 1 - d) ** 2;
+      data.set([255, 255, 255, Math.round(a * 255)], (y * size + x) * 4);
+    }
+  }
+  softDot = new THREE.DataTexture(data, size, size);
+  softDot.needsUpdate = true;
+  return softDot;
+}
+
 export function buildLevel(track, scene, camera) {
   const world = { ...WORLDS[track.world], ...(track.palette || {}) };
-  const rand = mulberry32((track.seed || 7) * 7919);
+  const seed = track.seed || 7;
+  const rand = mulberry32(seed * 7919);
   const group = new THREE.Group();
-  const sky = new THREE.Group();      // folgt der Kamera (Sterne, Himmelskörper, Nebel)
+  const sky = new THREE.Group();      // folgt der Kamera (Himmel, Sterne, Himmelskörper, Nebel)
   scene.add(group, sky);
 
   scene.background = new THREE.Color(world.background);
@@ -19,7 +39,8 @@ export function buildLevel(track, scene, camera) {
   camera.far = world.fogFar + STYLE.cameraFarMargin;
   camera.updateProjectionMatrix();
 
-  group.add(new THREE.AmbientLight(0xffffff, world.ambient));
+  group.add(new THREE.AmbientLight(0xffffff, world.ambient * 0.6));
+  group.add(new THREE.HemisphereLight(world.hemiSky, world.hemiGround, world.ambient));
   const sun = new THREE.DirectionalLight(world.sunColor, world.sunIntensity);
   sun.position.set(...world.sunDirection).multiplyScalar(100);
   group.add(sun);
@@ -27,43 +48,40 @@ export function buildLevel(track, scene, camera) {
   const main = new TrackPath(track.path);
   const corridor = { ...DEFAULT_CORRIDOR, ...(track.corridor || {}) };
   const frame = makeFrame();
-  const tmp = new THREE.Vector3();
   const quat = new THREE.Quaternion();
 
-  // Ein Objekt an Bahnposition (s, x, y) platzieren und entlang der Bahn ausrichten
   function placeOnPath(obj, s, x = 0, y = 0) {
     main.toWorld(s, x, y, frame, obj.position);
     obj.quaternion.copy(frameQuaternion(frame, quat));
     return obj;
   }
   function freeze(obj) {
-    obj.updateMatrix();
-    obj.matrixAutoUpdate = false;
-    obj.traverse(c => { if (c !== obj) { c.updateMatrix(); c.matrixAutoUpdate = false; } });
+    obj.traverse(c => { c.updateMatrix(); c.matrixAutoUpdate = false; });
     return obj;
   }
 
-  // ---------- Tunnel (gerade Abkürzungen) ----------
-  const tunnels = (track.tunnels || []).map(def => {
+  // ---------- Höhlen (gerade Abkürzungen) ----------
+  const tunnels = (track.tunnels || []).map((def, i) => {
     const a = main.toWorld(def.from, def.x, def.y || 0, frame, new THREE.Vector3());
     const b = main.toWorld(def.to, def.x, def.y || 0, frame, new THREE.Vector3());
     const path = new LinePath(a, b);
-    const t = { def, path, length: path.length };
-    group.add(buildTunnelMesh(path, def.radius));
+    // outer: größte Felsdicke (für Abstände), outerAt: Felsdicke je Richtung (Kollision, Kamera)
+    const t = { def, path, length: path.length, outer: caveMaxOuter(def.radius), outerAt: makeOuterAt(def, path) };
+    group.add(buildCave(t, world, seed * 10 + i));
     return t;
   });
 
-  // ---------- Landschaft ----------
+  // ---------- Landschaft & Deko ----------
   let terrain = null;
   if (track.world === 'planet') {
     terrain = buildTerrain(track, main, tunnels, world);
     group.add(terrain.mesh);
+    addPlanetDecor(group, world, main, corridor, terrain, tunnels, rand, seed);
+  } else {
+    addGalaxyDecor(group, world, main, corridor, rand, seed, track.asteroids || 240);
   }
-
-  // ---------- Himmel ----------
   buildSky(sky, world, track.world, rand);
-  group.add(buildDust(main, track.world, rand));
-  if (track.world === 'galaxy') group.add(buildAsteroidField(main, world, corridor, rand, track.asteroids || 220));
+  group.add(buildDust(main, track.world, world, rand));
 
   // ---------- Gates ----------
   const gates = (track.gates || []).map(def => {
@@ -88,13 +106,14 @@ export function buildLevel(track, scene, camera) {
     return { def, mesh, reached: false };
   }).sort((a, b) => a.def.s - b.def.s);
 
-  // ---------- Hindernisse ----------
-  const obstacles = (track.obstacles || []).map(def => {
-    const geo = new THREE.BoxGeometry(def.w, def.h, def.d);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-      color: STYLE.obstacle, emissive: STYLE.obstacle, emissiveIntensity: STYLE.obstacleGlow }));
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: STYLE.obstacleEdge })));
+  // ---------- Hindernisse: Felsbrocken / Felsnadeln ----------
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: false, flatShading: true, roughness: 0.95,
+    color: track.world === 'planet' ? world.terrainRock : world.meteorColor });
+  const obstacles = (track.obstacles || []).map((def, i) => {
+    const mesh = new THREE.Mesh(rockGeometry(seed * 50 + i, 2, 0.16), rockMat);
+    mesh.scale.set(def.w / 2, def.h / 2, def.d / 2);
     placeOnPath(mesh, def.s, def.x || 0, def.y || 0);
+    mesh.rotateY(rand() * Math.PI);
     group.add(freeze(mesh));
     return { def };
   });
@@ -111,11 +130,11 @@ export function buildLevel(track, scene, camera) {
   });
 
   // ---------- Meteoriten (Hindernisse in der Galaxie) ----------
-  const meteorGeoCache = new Map();
+  const meteorGeos = rockVariants(seed * 100, 4, 2, 0.28);
+  const meteorMat = new THREE.MeshStandardMaterial({ color: world.meteorColor || 0x8a7f78, flatShading: true,
+    roughness: 0.9, emissive: 0x2a1408, emissiveIntensity: 0.35 });
   const meteors = (track.meteors || []).map((def, i) => {
-    const mesh = new THREE.Mesh(rockGeometry(1, 1, (track.seed || 1) * 100 + i, meteorGeoCache),
-      new THREE.MeshStandardMaterial({ color: world.meteorColor || 0x8a7f78, flatShading: true, roughness: 0.9,
-        emissive: 0x2a1408, emissiveIntensity: 0.4 }));
+    const mesh = new THREE.Mesh(meteorGeos[i % meteorGeos.length], meteorMat);
     mesh.scale.setScalar(def.radius);
     placeOnPath(mesh, def.s, def.x || 0, def.y || 0);
     const f = makeFrame();
@@ -141,7 +160,6 @@ export function buildLevel(track, scene, camera) {
     group.add(freeze(finish));
   }
 
-  // Bewegliche Teile: Gates mit Bewegung, Meteoriten mit Drift und Drehung
   function moveOffset(def, t) {
     if (!def.amplitude) return 0;
     return Math.sin(t * 2 * Math.PI * (def.frequency || 0.5) + (def.phase || 0)) * def.amplitude;
@@ -181,115 +199,188 @@ export function buildLevel(track, scene, camera) {
   };
 }
 
-// ---------- Bausteine ----------
+// ---------- Planeten-Deko: Felsbrocken, Eiskristalle, Glut ----------
+function addPlanetDecor(group, world, main, corridor, terrain, tunnels, rand, seed) {
+  const f = makeFrame();
+  const p = new THREE.Vector3();
+  const nearTunnel = pos => tunnels.some(t => {
+    const d = pos.clone().sub(t.path.a);
+    const along = d.dot(t.path.dir);
+    if (along < -10 || along > t.length + 10) return false;
+    return d.addScaledVector(t.path.dir, -along).length() < t.outer + 4;
+  });
 
-function buildTunnelMesh(path, radius) {
-  const g = new THREE.Group();
-  const up = new THREE.Vector3(0, 1, 0);
-  const q = new THREE.Quaternion().setFromUnitVectors(up, path.dir);
-  const mid = path.a.clone().addScaledVector(path.dir, path.length / 2);
-
-  const tube = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius, path.length, 28, 1, true),
-    new THREE.MeshStandardMaterial({ color: STYLE.tunnelWall, side: THREE.DoubleSide, roughness: 0.7,
-      emissive: STYLE.tunnelWall, emissiveIntensity: 0.6 }));
-  tube.position.copy(mid);
-  tube.quaternion.copy(q);
-  g.add(tube);
-
-  // leuchtende Ringe innen – sorgen für Geschwindigkeitsgefühl
-  const ribCount = Math.max(2, Math.floor(path.length / STYLE.tunnelRibSpacing));
-  const ribs = new THREE.InstancedMesh(
-    new THREE.TorusGeometry(radius * 0.97, 0.1, 6, 32),
-    new THREE.MeshBasicMaterial({ color: STYLE.tunnelRib, transparent: true, opacity: 0.55 }), ribCount);
-  const dummy = new THREE.Object3D();
-  const ringQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), path.dir);
-  for (let i = 0; i < ribCount; i++) {
-    dummy.position.copy(path.a).addScaledVector(path.dir, (i + 0.5) * path.length / ribCount);
-    dummy.quaternion.copy(ringQ);
-    dummy.updateMatrix();
-    ribs.setMatrixAt(i, dummy.matrix);
+  // Felsbrocken: weit draußen beliebig groß, nahe der Bahn nur unterhalb der Flughöhe
+  const placements = [];
+  for (let i = 0; i < world.boulders * 3 && placements.length < world.boulders; i++) {
+    const s = rand() * main.length;
+    const far = rand() < 0.6;
+    const lateral = (rand() < 0.5 ? -1 : 1) * (far ? corridor.x + 8 + rand() * 180 : rand() * (corridor.x + 8));
+    main.toWorld(s, lateral, 0, f, p);
+    const size = far ? 2 + rand() * 7 : 0.8 + rand() * 2.2;
+    const ground = terrain.heightAt(p.x, p.z);
+    if (!far && ground + size > f.pos.y - 4) continue;     // nichts in die Flugzone stellen
+    const pos = new THREE.Vector3(p.x, ground + size * 0.25, p.z);
+    if (nearTunnel(pos)) continue;
+    placements.push({ position: pos, scale: new THREE.Vector3(size, size * (0.6 + rand() * 0.6), size) });
   }
-  g.add(ribs);
+  const mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 });
+  scatterRocks(group, rockVariants(seed * 7, 4, 1, 0.32), mat, placements, world.terrainRock, 0.25, rand);
 
-  // helle Öffnungen
-  for (const p of [path.a, path.b]) {
-    const mouth = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.35, 8, 40),
-      new THREE.MeshBasicMaterial({ color: STYLE.tunnelRib }));
-    mouth.position.copy(p);
-    mouth.quaternion.copy(ringQ);
-    g.add(mouth);
+  // Eiswelt: leuchtende Eiskristalle in der Landschaft
+  if (world.scatter === 'crystals') {
+    const count = 160;
+    const mesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.6, 4, 5),
+      new THREE.MeshStandardMaterial({ color: 0xbfeaff, emissive: 0x3a8cbf, emissiveIntensity: 0.5,
+        flatShading: true, roughness: 0.3, transparent: true, opacity: 0.9 }), count);
+    const dummy = new THREE.Object3D();
+    let n = 0;
+    for (let i = 0; i < count * 3 && n < count; i++) {
+      const s = rand() * main.length;
+      const lateral = (rand() < 0.5 ? -1 : 1) * (corridor.x + 6 + rand() * 120);
+      main.toWorld(s, lateral, 0, f, p);
+      const ground = terrain.heightAt(p.x, p.z);
+      dummy.position.set(p.x, ground, p.z);
+      if (nearTunnel(dummy.position)) continue;
+      dummy.rotation.set((rand() - 0.5) * 0.6, rand() * 6, (rand() - 0.5) * 0.6);
+      const sc = 0.8 + rand() * 2.2;
+      dummy.scale.set(sc, sc * (0.8 + rand()), sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(n++, dummy.matrix);
+    }
+    mesh.count = n;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
   }
-  g.traverse(o => { o.updateMatrix(); o.matrixAutoUpdate = false; });
-  return g;
+
+  // Vulkanwelt: glühende Teilchen über den Tälern
+  if (world.scatter === 'embers') {
+    const count = 900;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      main.toWorld(rand() * main.length, (rand() * 2 - 1) * 60, -terrain.floorDepth + rand() * 30, f, p);
+      pos.set([p.x, p.y, p.z], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xff7a2a, size: 0.7, map: getSoftDot(),
+      transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+    pts.matrixAutoUpdate = false;
+    group.add(pts);
+  }
 }
 
-// Unregelmäßiger Felsbrocken (verformter Ikosaeder), gecacht pro Variante
-function rockGeometry(radius, detail, seed, cache) {
-  const key = seed % 6;
-  if (cache.has(key)) return cache.get(key);
-  const geo = new THREE.IcosahedronGeometry(radius, detail);
-  const r = mulberry32(key * 977 + 13);
-  const pos = geo.attributes.position;
-  const v = new THREE.Vector3();
-  // gleiche Eckpunkte gleich verformen (Ikosaeder-Geometrie ist nicht indiziert)
-  const offsets = new Map();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const k = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
-    if (!offsets.has(k)) offsets.set(k, 0.75 + r() * 0.45);
-    v.multiplyScalar(offsets.get(k));
-    pos.setXYZ(i, v.x, v.y, v.z);
+// ---------- Galaxie-Deko: Asteroidenfeld abseits der Bahn ----------
+function addGalaxyDecor(group, world, main, corridor, rand, seed, count) {
+  const f = makeFrame();
+  const placements = [];
+  const minDist = Math.max(corridor.x, corridor.up) + 18;
+  const tints = [new THREE.Color(0x9a6a4a), new THREE.Color(0x6a7a9a), new THREE.Color(0x8a5a7a)];
+  for (let i = 0; i < count; i++) {
+    const s = rand() * main.length;
+    const ang = rand() * Math.PI * 2;
+    const dist = minDist + Math.pow(rand(), 1.6) * 170;
+    const pos = new THREE.Vector3();
+    main.toWorld(s, Math.cos(ang) * dist, Math.sin(ang) * dist, f, pos);
+    const big = rand() < 0.08;
+    const size = big ? 10 + rand() * 14 : 1.2 + rand() * 6;
+    placements.push({
+      position: pos,
+      scale: new THREE.Vector3(size * (0.8 + rand() * 0.5), size * (0.6 + rand() * 0.5), size * (0.8 + rand() * 0.5)),
+      tint: rand() < 0.4 ? tints[Math.floor(rand() * tints.length)] : null
+    });
   }
-  geo.computeVertexNormals();
-  cache.set(key, geo);
-  return geo;
+  const mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
+  scatterRocks(group, rockVariants(seed * 3, 5, 1, 0.34), mat, placements, world.meteorColor || 0x8a7f78, 0.3, rand);
 }
 
+// ---------- Himmel ----------
 function buildSky(sky, world, kind, rand) {
   const R = world.fogFar * 0.92;
-  // Sterne: unendlich weit weg (folgen der Kamera), ohne Nebel
+
+  // Himmelskuppel mit Farbverlauf (Horizont = Nebelfarbe → Zenit)
+  {
+    const geo = new THREE.SphereGeometry(R * 0.97, 32, 16);
+    const horizon = new THREE.Color(world.background), top = new THREE.Color(world.skyTop ?? world.background);
+    const colors = new Float32Array(geo.attributes.position.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const y = geo.attributes.position.getY(i) / (R * 0.97);
+      c.lerpColors(horizon, top, Math.pow(Math.max(0, y), 0.6));
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+    dome.renderOrder = -3;
+    sky.add(dome);
+  }
+
+  // Sterne
   const count = world.stars;
   const pos = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    let x, y, z;
-    do {
-      x = rand() * 2 - 1; y = rand() * 2 - 1; z = rand() * 2 - 1;
-    } while (x * x + y * y + z * z > 1 || x * x + y * y + z * z < 0.01);
-    const l = Math.hypot(x, y, z);
-    y = kind === 'planet' ? Math.abs(y) * 0.9 + 0.08 : y;   // Planet: nur über dem Horizont
+    let x, y, z, l;
+    do { x = rand() * 2 - 1; y = rand() * 2 - 1; z = rand() * 2 - 1; l = Math.hypot(x, y, z); } while (l > 1 || l < 0.1);
+    if (kind === 'planet') y = Math.abs(y) * 0.9 + 0.12 * l;
+    l = Math.hypot(x, y, z);
     pos.set([x / l * R, y / l * R, z / l * R], i * 3);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   sky.add(new THREE.Points(geo, new THREE.PointsMaterial({
-    color: 0xdfefff, size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false })));
+    color: 0xdfefff, size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false,
+    transparent: kind === 'planet', opacity: kind === 'planet' ? 0.7 : 1 })));
 
-  // Großer Himmelskörper
+  // Milchstraße: dichtes, farbiges Sternenband
+  if (world.milkyWay) {
+    const n = 2600;
+    const axis = new THREE.Vector3(rand() - 0.5, 1.2, rand() - 0.5).normalize();
+    const u = new THREE.Vector3(1, 0, 0).cross(axis).normalize();
+    const v = axis.clone().cross(u);
+    const mp = new Float32Array(n * 3), mc = new Float32Array(n * 3);
+    const palette = [new THREE.Color(0xffffff), new THREE.Color(0xa8c8ff), new THREE.Color(0xffb8e8), new THREE.Color(0xffe0b0)];
+    const d = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      const a = rand() * Math.PI * 2;
+      const spread = (rand() + rand() + rand() - 1.5) * 0.22;
+      d.copy(u).multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a)).addScaledVector(axis, spread).normalize();
+      mp.set([d.x * R, d.y * R, d.z * R], i * 3);
+      const col = palette[Math.floor(rand() * palette.length)];
+      const k = 0.4 + rand() * 0.6;
+      mc.set([col.r * k, col.g * k, col.b * k], i * 3);
+    }
+    const g2 = new THREE.BufferGeometry();
+    g2.setAttribute('position', new THREE.BufferAttribute(mp, 3));
+    g2.setAttribute('color', new THREE.BufferAttribute(mc, 3));
+    sky.add(new THREE.Points(g2, new THREE.PointsMaterial({ vertexColors: true, size: 1.3, sizeAttenuation: false,
+      fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending })));
+  }
+
+  // Großer Himmelskörper mit Ring
   const b = world.skyBody;
   if (b) {
     const dir = new THREE.Vector3(...b.direction).normalize();
     const body = new THREE.Mesh(new THREE.SphereGeometry(b.radius, 32, 16),
-      new THREE.MeshBasicMaterial({ color: b.color, fog: false }));
+      new THREE.MeshLambertMaterial({ color: b.color, emissive: b.color, emissiveIntensity: 0.35, fog: false }));
     body.position.copy(dir).multiplyScalar(R * 0.9);
     sky.add(body);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(b.radius * 1.35, b.radius * 1.9, 48),
-      new THREE.MeshBasicMaterial({ color: b.color, fog: false, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(b.radius * 1.35, b.radius * 1.9, 64),
+      new THREE.MeshBasicMaterial({ color: b.color, fog: false, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
     ring.position.copy(body.position);
     ring.rotation.set(1.2, 0.3, 0.2);
     sky.add(ring);
   }
 
-  // Nebelschleier (Galaxie): weiche, farbige Scheiben am Himmel
+  // Nebelschleier (Galaxie)
   if (world.nebula) {
-    world.nebula.forEach((color, i) => {
-      for (let k = 0; k < 2; k++) {
-        const disc = new THREE.CircleGeometry(R * (0.35 + rand() * 0.25), 32);
+    world.nebula.forEach(color => {
+      for (let k = 0; k < 3; k++) {
+        const disc = new THREE.CircleGeometry(R * (0.3 + rand() * 0.3), 32);
         const c = new THREE.Color(color);
         const colors = new Float32Array(disc.attributes.position.count * 4);
-        for (let v = 0; v < disc.attributes.position.count; v++) {
-          const center = v === 0;
-          colors.set([c.r, c.g, c.b, center ? 0.45 : 0], v * 4);
+        for (let vi = 0; vi < disc.attributes.position.count; vi++) {
+          colors.set([c.r, c.g, c.b, vi === 0 ? 0.4 : 0], vi * 4);
         }
         disc.setAttribute('color', new THREE.BufferAttribute(colors, 4));
         const m = new THREE.Mesh(disc, new THREE.MeshBasicMaterial({
@@ -298,7 +389,7 @@ function buildSky(sky, world, kind, rand) {
         const dir = new THREE.Vector3(rand() * 2 - 1, (rand() * 2 - 1) * 0.5, rand() * 2 - 1).normalize();
         m.position.copy(dir).multiplyScalar(R * 0.95);
         m.lookAt(0, 0, 0);
-        m.renderOrder = -1;
+        m.renderOrder = -2;
         sky.add(m);
       }
     });
@@ -306,9 +397,9 @@ function buildSky(sky, world, kind, rand) {
   sky.traverse(o => { if (o !== sky) { o.updateMatrix(); o.matrixAutoUpdate = false; } });
 }
 
-// Schwebende Staubteilchen entlang der Bahn (Geschwindigkeitsgefühl)
-function buildDust(main, kind, rand) {
-  const count = kind === 'galaxy' ? 1400 : 700;
+// Schwebende Teilchen entlang der Bahn (Geschwindigkeitsgefühl)
+function buildDust(main, kind, world, rand) {
+  const count = kind === 'galaxy' ? 1400 : 800;
   const pos = new Float32Array(count * 3);
   const f = makeFrame();
   const p = new THREE.Vector3();
@@ -321,29 +412,8 @@ function buildDust(main, kind, rand) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x9fdcff, size: 0.3 }));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: world.dustColor || 0x9fdcff, size: 0.45,
+    map: getSoftDot(), transparent: true, opacity: 0.85, depthWrite: false }));
   pts.matrixAutoUpdate = false;
   return pts;
-}
-
-// Viele Felsbrocken abseits der Bahn (nur Kulisse, keine Kollision)
-function buildAsteroidField(main, world, corridor, rand, count) {
-  const geo = new THREE.IcosahedronGeometry(1, 0);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({
-    color: world.meteorColor || 0x8a7f78, flatShading: true, roughness: 0.95 }), count);
-  const f = makeFrame();
-  const dummy = new THREE.Object3D();
-  const minDist = Math.max(corridor.x, corridor.up) + 18;
-  for (let i = 0; i < count; i++) {
-    const s = rand() * main.length;
-    const ang = rand() * Math.PI * 2;
-    const dist = minDist + rand() * 150;
-    main.toWorld(s, Math.cos(ang) * dist, Math.sin(ang) * dist, f, dummy.position);
-    dummy.rotation.set(rand() * 6, rand() * 6, rand() * 6);
-    dummy.scale.set(1.5 + rand() * 9, 1.5 + rand() * 7, 1.5 + rand() * 9);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-  }
-  mesh.matrixAutoUpdate = false;
-  return mesh;
 }

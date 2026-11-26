@@ -1,15 +1,17 @@
 // Planetenoberfläche: prozedurale Berglandschaft, entlang der Flugbahn ausgeformt.
 // - 'canyon': Tal mit hohen Bergwänden links und rechts
 // - 'hills' : flache Hügel knapp unter der Flugbahn (darüber hinwegfliegen)
-// Gipfel (peaks) stehen neben der Bahn – durch sie führen die Tunnel-Abkürzungen.
+// Gipfel (peaks) stehen neben der Bahn – durch sie führen die Höhlen-Abkürzungen.
+// Färbung: Höhenstufen, Gesteinsschichten, dunkle Steilwände, optional Schnee/Asche auf Gipfeln.
 import * as THREE from 'three';
 import { makeNoise2D, fbm, smoothstep, clamp, lerp } from './util.js';
 import { makeFrame } from './path.js';
+import { caveCutRadius } from './cave.js';
 
 const DEFAULTS = {
   seed: 1,
-  cell: 10,             // Rasterweite der Landschaft (Meter)
-  margin: 240,          // so weit reicht die Landschaft über die Bahn hinaus
+  cell: 8,              // Rasterweite der Landschaft (Meter)
+  margin: 320,          // so weit reicht die Landschaft über die Bahn hinaus
   sampleStep: 5,        // Abstand der Bahnpunkte für die Ausformung
   noiseScale: 0.0065,
   mountainBase: 18,     // Bergfuß über der Flughöhe
@@ -19,12 +21,14 @@ const DEFAULTS = {
   hillClearance: 9,     // Hügel-Grundhöhe unter der Flugbahn
   hillBump: 4,          // Höhe der kleinen Hügel direkt unter der Bahn (±)
   hillHeight: 24,       // Höhe der Hügel weiter weg
+  detail: 1.6,          // feine Unebenheiten (Meter)
   sectionBlend: 30,     // weicher Übergang zwischen Abschnitten (Meter)
   sections: [{ from: 0, to: Infinity, type: 'canyon', width: 18 }],
   peaks: []
 };
 
 const MAX_TUNNELS = 4;
+const BUCKET = 40;
 
 function sectionAt(sections, s, blend) {
   let canyon = 0, width = 0, total = 0;
@@ -41,19 +45,56 @@ function sectionAt(sections, s, blend) {
   return { canyon: canyon / total, width: width / total };
 }
 
+// Schnelle Suche nach dem nächsten Bahnpunkt (Raster aus Eimern)
+function makeNearest(samples) {
+  const buckets = new Map();
+  const key = (bx, bz) => bx * 100003 + bz;
+  samples.forEach((p, i) => {
+    const k = key(Math.floor(p.x / BUCKET), Math.floor(p.z / BUCKET));
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(i);
+  });
+  return function nearest(x, z) {
+    const bx = Math.floor(x / BUCKET), bz = Math.floor(z / BUCKET);
+    let best = Infinity, bi = -1;
+    for (let ring = 0; ring < 20; ring++) {
+      for (let dx = -ring; dx <= ring; dx++) {
+        for (let dz = -ring; dz <= ring; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const list = buckets.get(key(bx + dx, bz + dz));
+          if (!list) continue;
+          for (const i of list) {
+            const ddx = x - samples[i].x, ddz = z - samples[i].z;
+            const d2 = ddx * ddx + ddz * ddz;
+            if (d2 < best) { best = d2; bi = i; }
+          }
+        }
+      }
+      if (bi >= 0 && Math.sqrt(best) <= ring * BUCKET) break;
+    }
+    if (bi < 0) {   // sehr weit weg: alle prüfen
+      for (let i = 0; i < samples.length; i++) {
+        const ddx = x - samples[i].x, ddz = z - samples[i].z;
+        const d2 = ddx * ddx + ddz * ddz;
+        if (d2 < best) { best = d2; bi = i; }
+      }
+    }
+    return { d: Math.sqrt(best), smp: samples[bi] };
+  };
+}
+
 export function buildTerrain(track, mainPath, tunnels, palette) {
   const cfg = { ...DEFAULTS, ...(track.terrain || {}) };
   const samples = mainPath.samplePositions(cfg.sampleStep);
+  const nearest = makeNearest(samples);
   const frame = makeFrame();
   const tmp = new THREE.Vector3();
 
-  // Gipfel in Weltkoordinaten
   const peaks = cfg.peaks.map(p => {
     mainPath.toWorld(p.s, p.x, 0, frame, tmp);
     return { x: tmp.x, y: tmp.y, z: tmp.z, radius: p.radius, height: p.height };
   });
 
-  // Ausdehnung
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const p of samples) {
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
@@ -62,49 +103,39 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
   minX -= cfg.margin; maxX += cfg.margin; minZ -= cfg.margin; maxZ += cfg.margin;
   const cols = Math.ceil((maxX - minX) / cfg.cell) + 1;
   const rows = Math.ceil((maxZ - minZ) / cfg.cell) + 1;
-  const heights = new Float32Array(cols * rows);
-  const shade = new Float32Array(cols * rows);   // 0…1 für die Färbung
+  const count = cols * rows;
+  const heights = new Float32Array(count);
+  const baseY = new Float32Array(count);    // Flughöhe der nächsten Bahnstelle
+  const noiseAt = new Float32Array(count);
 
   const noise = makeNoise2D(cfg.seed);
   const noise2 = makeNoise2D(cfg.seed + 101);
+  const noise3 = makeNoise2D(cfg.seed + 202);
   const ns = cfg.noiseScale;
-  const sx = new Float32Array(samples.length), sz = new Float32Array(samples.length);
-  samples.forEach((p, i) => { sx[i] = p.x; sz[i] = p.z; });
 
   for (let r = 0; r < rows; r++) {
     const z = minZ + r * cfg.cell;
     for (let c = 0; c < cols; c++) {
       const x = minX + c * cfg.cell;
-      // nächster Bahnpunkt (waagerecht)
-      let best = Infinity, bi = 0;
-      for (let i = 0; i < sx.length; i++) {
-        const dx = x - sx[i], dz = z - sz[i];
-        const d2 = dx * dx + dz * dz;
-        if (d2 < best) { best = d2; bi = i; }
-      }
-      const d = Math.sqrt(best);
-      const smp = samples[bi];
+      const { d, smp } = nearest(x, z);
       const sec = sectionAt(cfg.sections, smp.s, cfg.sectionBlend);
 
       const n = fbm(noise, x * ns, z * ns, 4);
       const ridge = 1 - Math.abs(2 * fbm(noise2, x * ns * 1.4, z * ns * 1.4, 3) - 1);
       const rough = 0.55 * n + 0.45 * ridge;
+      const fine = (fbm(noise3, x * 0.06, z * 0.06, 2) - 0.5) * 2 * cfg.detail;
       const mountain = smp.y + cfg.mountainBase + rough * cfg.mountainHeight;
 
-      // Canyon: Talboden → steile Wände
       const floor = smp.y - cfg.floorDepth + (n - 0.5) * 4;
       const wall = smoothstep(sec.width, sec.width + cfg.wallRamp, d);
       const canyonH = lerp(floor, mountain, wall);
 
-      // Hügel: dicht unter der Bahn, weiter weg höher
       const bump = (noise2(x * 0.045, z * 0.045) - 0.5) * 2 * cfg.hillBump;
       const hillNear = smp.y - cfg.hillClearance + bump;
       const hillFar = smp.y - cfg.hillClearance * 0.4 + n * cfg.hillHeight + ridge * cfg.hillHeight * 0.6;
       const hillsH = lerp(hillNear, hillFar, smoothstep(sec.width, sec.width * 2.6, d));
 
       let h = lerp(hillsH, canyonH, sec.canyon);
-
-      // Gipfel neben der Bahn (die Bahn selbst bleibt frei)
       const keepClear = smoothstep(sec.width, sec.width + cfg.wallRamp, d);
       for (const p of peaks) {
         const dp = Math.hypot(x - p.x, z - p.z);
@@ -112,44 +143,63 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
         const peakH = p.y + cfg.mountainBase * 0.5 + p.height * g + rough * 12 * g;
         h = Math.max(h, lerp(h, peakH, keepClear));
       }
+      // feine Unebenheit – nahe der Bahn nur nach unten, damit der Abstand zum Boden bleibt
+      h += d < sec.width ? -Math.abs(fine) : fine;
 
       const idx = r * cols + c;
       heights[idx] = h;
-      const range = cfg.floorDepth + cfg.mountainBase + cfg.mountainHeight;
-      shade[idx] = clamp((h - (smp.y - cfg.floorDepth)) / range, 0, 1) * 0.85 + n * 0.15;
+      baseY[idx] = smp.y;
+      noiseAt[idx] = n;
     }
   }
 
-  // Geometrie
-  const positions = new Float32Array(cols * rows * 3);
-  const colors = new Float32Array(cols * rows * 3);
+  // ---------- Färbung ----------
   const cLow = new THREE.Color(palette.terrainLow);
   const cMid = new THREE.Color(palette.terrainMid);
   const cHigh = new THREE.Color(palette.terrainHigh);
+  const cRock = new THREE.Color(palette.terrainRock || palette.terrainLow);
+  const cCap = palette.terrainCap != null ? new THREE.Color(palette.terrainCap) : null;
+  const range = cfg.floorDepth + cfg.mountainBase + cfg.mountainHeight;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
   const col = new THREE.Color();
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
-      positions[idx * 3] = minX + c * cfg.cell;
-      positions[idx * 3 + 1] = heights[idx];
-      positions[idx * 3 + 2] = minZ + r * cfg.cell;
-      const t = shade[idx];
+      const h = heights[idx];
+      const x = minX + c * cfg.cell, z = minZ + r * cfg.cell;
+      positions[idx * 3] = x; positions[idx * 3 + 1] = h; positions[idx * 3 + 2] = z;
+
+      const hl = heights[r * cols + Math.max(0, c - 1)], hr = heights[r * cols + Math.min(cols - 1, c + 1)];
+      const hd = heights[Math.max(0, r - 1) * cols + c], hu = heights[Math.min(rows - 1, r + 1) * cols + c];
+      const slope = Math.hypot(hr - hl, hu - hd) / (2 * cfg.cell);
+      const steep = smoothstep(0.55, 1.3, slope);
+      const t = clamp((h - (baseY[idx] - cfg.floorDepth)) / range, 0, 1) * 0.85 + noiseAt[idx] * 0.15;
+
       if (t < 0.5) col.lerpColors(cLow, cMid, t / 0.5);
       else col.lerpColors(cMid, cHigh, (t - 0.5) / 0.5);
+      col.lerp(cRock, steep * 0.7);
+      // Gesteinsschichten in den Wänden
+      const strata = 1 + (palette.strata || 0) * Math.sin(h * 0.55 + noiseAt[idx] * 6) * (0.4 + steep);
+      col.multiplyScalar(strata * (0.94 + noise3(x * 0.2, z * 0.2) * 0.12));
+      if (cCap) col.lerp(cCap, smoothstep(0.62, 0.78, t) * (1 - steep * 0.85));
       colors[idx * 3] = col.r; colors[idx * 3 + 1] = col.g; colors[idx * 3 + 2] = col.b;
     }
   }
-  const index = [];
+
+  const index = new Uint32Array((cols - 1) * (rows - 1) * 6);
+  let k = 0;
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < cols - 1; c++) {
       const a = r * cols + c, b = a + 1, d = a + cols, e = d + 1;
-      index.push(a, d, b, b, d, e);
+      index[k++] = a; index[k++] = d; index[k++] = b;
+      index[k++] = b; index[k++] = d; index[k++] = e;
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setIndex(index);
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
   geo.computeVertexNormals();
 
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 });
@@ -163,16 +213,15 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
     const c = Math.floor(fc), r = Math.floor(fr);
     const u = fc - c, v = fr - r;
     const i = r * cols + c;
-    // gleiche Dreiecksaufteilung wie das Mesh (a-d-b / b-d-e)
     const ha = heights[i], hb = heights[i + 1], hd = heights[i + cols], he = heights[i + cols + 1];
     if (u + v <= 1) return ha + (hb - ha) * u + (hd - ha) * v;
     return he + (hd - he) * (1 - u) + (hb - he) * (1 - v);
   }
 
-  return { mesh, heightAt };
+  return { mesh, heightAt, floorDepth: cfg.floorDepth };
 }
 
-// Schneidet die Tunnelröhren aus der Landschaft heraus, damit die Öffnungen sichtbar sind
+// Schneidet die Höhlen aus der Landschaft heraus, damit Öffnungen und Innenraum frei bleiben
 function applyTunnelCutout(material, tunnels) {
   if (!tunnels.length) return;
   const A = [], D = [], L = [], R = [];
@@ -181,7 +230,7 @@ function applyTunnelCutout(material, tunnels) {
     A.push(t ? t.path.a.clone() : new THREE.Vector3());
     D.push(t ? t.path.dir.clone() : new THREE.Vector3(0, 0, 1));
     L.push(t ? t.path.length : 0);
-    R.push(t ? t.def.radius * 1.04 : 0);
+    R.push(t ? caveCutRadius(t.def.radius) : 0);
   }
   material.onBeforeCompile = shader => {
     shader.uniforms.uTunA = { value: A };
