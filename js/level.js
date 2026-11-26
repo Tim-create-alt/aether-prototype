@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { CONFIG, STYLE, WORLDS } from './config.js';
 import { mulberry32 } from './util.js';
-import { TrackPath, LinePath, makeFrame, frameQuaternion } from './path.js';
+import { TrackPath, makeFrame, frameQuaternion } from './path.js';
 import { buildTerrain } from './terrain.js';
-import { buildCave, caveMaxOuter, makeOuterAt } from './cave.js';
+import { createTunnel, buildCave } from './cave.js';
 import { rockGeometry, rockVariants, scatterRocks } from './rocks.js';
+import { buildVeins, buildRiver, buildLightBeams, buildBeacons, buildStreaks, buildFinishPortal } from './decor.js';
+import { buildStation } from './station.js';
 
 const DEFAULT_CORRIDOR = { x: 16, up: 12, down: 12 };
 
@@ -60,15 +62,17 @@ export function buildLevel(track, scene, camera) {
     return obj;
   }
 
-  // ---------- Höhlen (gerade Abkürzungen) ----------
+  // ---------- Höhlen (kurvige Abkürzungen) ----------
   const tunnels = (track.tunnels || []).map((def, i) => {
-    const a = main.toWorld(def.from, def.x, def.y || 0, frame, new THREE.Vector3());
-    const b = main.toWorld(def.to, def.x, def.y || 0, frame, new THREE.Vector3());
-    const path = new LinePath(a, b);
-    // outer: größte Felsdicke (für Abstände), outerAt: Felsdicke je Richtung (Kollision, Kamera)
-    const t = { def, path, length: path.length, outer: caveMaxOuter(def.radius), outerAt: makeOuterAt(def, path) };
-    group.add(buildCave(t, world, seed * 10 + i));
+    const t = createTunnel(def, main);
+    group.add(buildCave(t, world, world, seed * 10 + i));
     return t;
+  });
+
+  // ---------- Raumstation (Galaxie) ----------
+  const stations = (track.stations || []).map((def, i) => {
+    group.add(buildStation(def, main, world, seed * 20 + i));
+    return { def };
   });
 
   // ---------- Landschaft & Deko ----------
@@ -79,6 +83,8 @@ export function buildLevel(track, scene, camera) {
     addPlanetDecor(group, world, main, corridor, terrain, tunnels, rand, seed);
   } else {
     addGalaxyDecor(group, world, main, corridor, rand, seed, track.asteroids || 240);
+    if (world.beacons) group.add(buildBeacons(main, corridor, world.beacons, getSoftDot()));
+    if (world.streaks) group.add(buildStreaks(main, corridor, world.streaks, rand));
   }
   buildSky(sky, world, track.world, rand);
   group.add(buildDust(main, track.world, world, rand));
@@ -144,20 +150,11 @@ export function buildLevel(track, scene, camera) {
     return { def, mesh, frame: f, spin, spinSpeed: 0.3 + rand() * 0.8, ox: def.x || 0, oy: def.y || 0 };
   });
 
-  // ---------- Ziel ----------
+  // ---------- Ziel: leuchtender Monolith ----------
   {
-    const w = 30, h = 20, t = STYLE.finishBar;
-    const mat = new THREE.MeshBasicMaterial({ color: STYLE.finish });
-    const finish = new THREE.Group();
-    for (const [bw, bh, x, y] of [[w, t, 0, h / 2], [w, t, 0, -h / 2], [t, h, w / 2, 0], [t, h, -w / 2, 0]]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, t), mat);
-      bar.position.set(x, y, 0);
-      finish.add(bar);
-    }
-    finish.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
-      color: STYLE.finish, transparent: true, opacity: STYLE.finishOpacity, side: THREE.DoubleSide, depthWrite: false })));
-    placeOnPath(finish, main.length);
-    group.add(freeze(finish));
+    const portal = buildFinishPortal(world.finish || 0xff4fa0);
+    placeOnPath(portal, main.length + 2);
+    group.add(freeze(portal));
   }
 
   function moveOffset(def, t) {
@@ -194,7 +191,7 @@ export function buildLevel(track, scene, camera) {
   }
 
   return {
-    track, world, main, corridor, tunnels, terrain, gates, checkpoints, obstacles, boosts, meteors,
+    track, world, main, corridor, tunnels, stations, terrain, gates, checkpoints, obstacles, boosts, meteors,
     sky, updateDynamic, dispose
   };
 }
@@ -204,11 +201,13 @@ function addPlanetDecor(group, world, main, corridor, terrain, tunnels, rand, se
   const f = makeFrame();
   const p = new THREE.Vector3();
   const nearTunnel = pos => tunnels.some(t => {
-    const d = pos.clone().sub(t.path.a);
-    const along = d.dot(t.path.dir);
-    if (along < -10 || along > t.length + 10) return false;
-    return d.addScaledVector(t.path.dir, -along).length() < t.outer + 4;
+    const c = t.closest(pos);
+    return c && c.along > -12 && c.along < t.length + 12 && c.radial < t.outer + 4;
   });
+
+  if (world.veins) group.add(buildVeins(main, terrain, world.veins, rand));
+  if (world.river) group.add(buildRiver(main, terrain, world.river, seed + 5));
+  if (world.beams) group.add(buildLightBeams(main, terrain, world.beams, rand));
 
   // Felsbrocken: weit draußen beliebig groß, nahe der Bahn nur unterhalb der Flughöhe
   const placements = [];
@@ -251,6 +250,23 @@ function addPlanetDecor(group, world, main, corridor, terrain, tunnels, rand, se
     mesh.count = n;
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
+  }
+
+  // Hohe Felsnadeln abseits der Bahn (Mondschlucht)
+  if (world.scatter === 'spires') {
+    const spirePlaces = [];
+    for (let i = 0; i < 400 && spirePlaces.length < 70; i++) {
+      const s = rand() * main.length;
+      const lateral = (rand() < 0.5 ? -1 : 1) * (corridor.x + 30 + rand() * 160);
+      main.toWorld(s, lateral, 0, f, p);
+      const ground = terrain.heightAt(p.x, p.z);
+      const pos = new THREE.Vector3(p.x, ground, p.z);
+      if (nearTunnel(pos)) continue;
+      const w = 4 + rand() * 7;
+      spirePlaces.push({ position: pos, scale: new THREE.Vector3(w, 18 + rand() * 45, w * (0.7 + rand() * 0.5)) });
+    }
+    scatterRocks(group, rockVariants(seed * 11, 3, 1, 0.22), new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }),
+      spirePlaces, world.terrainMid, 0.2, rand);
   }
 
   // Vulkanwelt: glühende Teilchen über den Tälern
@@ -365,11 +381,26 @@ function buildSky(sky, world, kind, rand) {
       new THREE.MeshLambertMaterial({ color: b.color, emissive: b.color, emissiveIntensity: 0.35, fog: false }));
     body.position.copy(dir).multiplyScalar(R * 0.9);
     sky.add(body);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(b.radius * 1.35, b.radius * 1.9, 64),
-      new THREE.MeshBasicMaterial({ color: b.color, fog: false, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
-    ring.position.copy(body.position);
-    ring.rotation.set(1.2, 0.3, 0.2);
-    sky.add(ring);
+    if (b.ring !== false) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(b.radius * 1.35, b.radius * 1.9, 64),
+        new THREE.MeshBasicMaterial({ color: b.color, fog: false, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
+      ring.position.copy(body.position);
+      ring.rotation.set(1.2, 0.3, 0.2);
+      sky.add(ring);
+    }
+    // weicher Schein um den Himmelskörper
+    const glowGeo = new THREE.CircleGeometry(b.radius * 2.4, 40);
+    {
+      const gc = new THREE.Color(b.color), alpha = b.glow ?? 0.18;
+      const cols = new Float32Array(glowGeo.attributes.position.count * 4);
+      for (let i = 0; i < glowGeo.attributes.position.count; i++) cols.set([gc.r, gc.g, gc.b, i === 0 ? alpha : 0], i * 4);
+      glowGeo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+    }
+    const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({
+      vertexColors: true, fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.position.copy(body.position).multiplyScalar(1.01);
+    glow.lookAt(0, 0, 0);
+    sky.add(glow);
   }
 
   // Nebelschleier (Galaxie)

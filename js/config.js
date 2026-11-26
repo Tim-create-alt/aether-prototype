@@ -44,6 +44,8 @@ export const CONFIG = {
   feedbackDuration: 0.8,   // Sekunden für „PERFEKT“ / „VERFEHLT“
   noticeDuration: 4,       // Sekunden für Hinweise
   boostFovAdd: 8,          // Grad zusätzliches Sichtfeld bei vollem Boost
+  curveBank: 32,           // Schräglage in Kurven: Faktor auf die Bahnkrümmung (zeigt Kurven früh an)
+  curveBankMax: 28,        // Grad, maximale automatische Kurvenneigung
   shakeDuration: 0.45,     // Sekunden Kamerawackeln beim Crash
   shakeAngle: 1.8,         // Grad maximale Wackel-Auslenkung
   crashParticles: 90,
@@ -106,9 +108,9 @@ export const STYLE = {
   finishOpacity: 0.06,
   caveThickness: 3.2,      // Felsdicke der Höhlenwand (Meter)
   caveRoughness: 0.22,     // Unregelmäßigkeit der Höhlenwand (Anteil des Radius, nur nach außen)
-  caveCrystal: 0x5fe6ff,
-  caveCrystalSpacing: 5,   // ein Kristallpaar alle n Meter
-  caveGlow: 0.16,          // Eigenleuchten der Höhlenwände (sonst wäre es innen fast schwarz)
+  caveCrystal: 0x5fe6ff,   // Standard-Neonfarbe der Höhlen
+  caveArcSpacing: 9,       // Abstand der Neon-Ringbögen in der Höhle (Meter)
+  caveGlow: 0.1,           // Eigenleuchten der Höhlenwände
   crashColor: 0xffa040,
   crashParticleSize: 0.22,
   engineBoostScale: 1.2,
@@ -139,8 +141,14 @@ export const WORLDS = {
     terrainCap: null,          // Schnee/Asche auf Gipfeln (optional)
     strata: 0.12,              // Stärke der Gesteinsschichten
     boulders: 260,
-    scatter: null,             // zusätzliche Deko: 'crystals' | 'embers'
+    scatter: null,             // zusätzliche Deko: 'spires' | 'embers'
     dustColor: 0xffc9a0,
+    neon: 0x43c6f5,            // Neonfarbe der Höhlen
+    neonAccent: 0xffa040,
+    veins: null,               // Lichtadern an den Canyonwänden [{ offset, lift, color }]
+    river: null,               // Fluss im Talboden { color, width, glow }
+    beams: null,               // Lichtfälle { count, colors }
+    finish: 0xff4fa0,          // Farbe des Ziel-Monolithen
     stars: 500,
     skyBody: { color: 0xf0b37a, radius: 38, direction: [0.5, 0.35, -1] }
   },
@@ -155,6 +163,11 @@ export const WORLDS = {
     hemiGround: 0x2a1840,
     dustColor: 0x9fdcff,
     milkyWay: true,
+    beacons: { color: 0x40e0ff, spacing: 14 },   // Leuchtbojen entlang der Bahn
+    streaks: { count: 700, colors: [0xffffff, 0x9fdcff, 0xffd890] },   // vorbeiziehende Lichtstreifen
+    neon: 0x40d8ff,
+    neonAccent: 0xffa040,
+    finish: 0x40e0ff,
     sunColor: 0xcfe4ff,
     sunIntensity: 1.3,
     sunDirection: [0.5, 0.6, 0.4],

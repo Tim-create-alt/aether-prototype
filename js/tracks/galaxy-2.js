@@ -1,4 +1,4 @@
-// Strecke 5 – Galaxie (Nebelsturm): kleine Ringe, viele bewegte Meteoriten, enge Kurven.
+// Strecke 5 – Galaxie (Nebelsturm): kleine Ringe, bewegte Meteoriten, enge Kurven, Raumstation zum Durchfliegen.
 import { buildPath } from './builder.js';
 
 const { points, marks: m } = buildPath([
@@ -23,12 +23,15 @@ export default {
   seed: 71,
   targetTime: 32.5,
   palette: {
-    background: 0x120822,
-    skyTop: 0x030108,
+    background: 0x160828, skyTop: 0x040108,
     nebula: [0x8a2a7a, 0x2a3a9a, 0x7a2a3a],
     meteorColor: 0x7a6a8a,
-    skyBody: { color: 0xff7ad0, radius: 30, direction: [0.5, 0.45, -1] }
+    skyBody: { color: 0xff7ad0, radius: 30, direction: [0.5, 0.45, -1] },
+    beacons: { color: 0xff4fd0, spacing: 14 },
+    streaks: { count: 800, colors: [0xffb0f0, 0xffffff, 0x9fb0ff] },
+    neon: 0x40d8ff, neonAccent: 0xffa040, finish: 0xff4fd0
   },
+  stations: [{ from: m.field2 + 5, to: m.field2 + 125, radius: 8 }],
   path: points,
   corridor: { x: 15, up: 11, down: 11 },
   asteroids: 300,
@@ -41,7 +44,7 @@ export default {
     { s: m.gap + 50, x: 6, y: 0, radius: 4 },
     { s: m.spiral - 40, x: -5, y: -3, radius: 4 },
     { s: m.spiral + 60, x: 3, y: 4, radius: 4, type: 'moving', axis: 'y', amplitude: 3, frequency: 0.6 },
-    { s: m.field2 + 60, x: 0, y: -4, radius: 4 },
+    { s: m.field2 + 60, x: 0, y: -1.5, radius: 3.8 },
     { s: m.hook + 40, x: -6, y: 3, radius: 4 },
     { s: m.boostRun + 40, x: 0, y: 0, radius: 4 },
     { s: m.final + 40, x: 5, y: -2, radius: 3.8, type: 'moving', axis: 'x', amplitude: 4, frequency: 0.55 },
@@ -56,8 +59,6 @@ export default {
     { s: m.gap + 15, x: 0, y: 0, radius: 4, axis: 'y', amplitude: 5, frequency: 0.4 },
     { s: m.gap + 85, x: -6, y: -2, radius: 3.5 },
     { s: m.spiral + 20, x: -2, y: 1, radius: 3.5, axis: 'x', amplitude: 5, frequency: 0.45 },
-    { s: m.field2 + 25, x: 4, y: 2, radius: 4, axis: 'y', amplitude: 4, frequency: 0.35 },
-    { s: m.field2 + 100, x: -4, y: -2, radius: 3.5, axis: 'x', amplitude: 5, frequency: 0.4 },
     { s: m.hook + 80, x: 3, y: -1, radius: 3.5, axis: 'y', amplitude: 5, frequency: 0.5 },
     { s: m.final + 80, x: 0, y: 2, radius: 4, axis: 'y', amplitude: 5, frequency: 0.3 },
     { s: m.final + 160, x: 5, y: -3, radius: 3, axis: 'x', amplitude: 4, frequency: 0.5 }

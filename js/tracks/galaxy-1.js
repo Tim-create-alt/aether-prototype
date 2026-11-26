@@ -22,6 +22,14 @@ export default {
   world: 'galaxy',
   seed: 37,
   targetTime: 37,
+  palette: {
+    background: 0x0a1430, skyTop: 0x02040c,
+    nebula: [0x1d4f8a, 0x3a2a7a],
+    skyBody: { color: 0xffc060, radius: 24, direction: [0.5, 0.3, -1], ring: false, glow: 0.12 },
+    beacons: { color: 0x40e0ff, spacing: 14 },
+    streaks: { count: 750, colors: [0xffffff, 0x9fdcff, 0xffd890] },
+    finish: 0xffd060
+  },
   path: points,
   corridor: { x: 16, up: 12, down: 12 },
   asteroids: 240,

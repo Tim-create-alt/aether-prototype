@@ -27,7 +27,6 @@ const DEFAULTS = {
   peaks: []
 };
 
-const MAX_TUNNELS = 4;
 
 function sectionAt(sections, s, blend) {
   let canyon = 0, width = 0, total = 0;
@@ -149,6 +148,32 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
     }
   }
 
+  // ---------- Felsrücken über den Höhlen (die Höhle liegt im Berg, nicht im Freien) ----------
+  for (const t of tunnels) {
+    const L = t.length, top = t.outer * 0.78 + 2;
+    const c0 = Math.max(0, Math.floor((t.bbox.min.x - 20 - minX) / cfg.cell));
+    const c1 = Math.min(cols - 1, Math.ceil((t.bbox.max.x + 20 - minX) / cfg.cell));
+    const r0 = Math.max(0, Math.floor((t.bbox.min.z - 20 - minZ) / cfg.cell));
+    const r1 = Math.min(rows - 1, Math.ceil((t.bbox.max.z + 20 - minZ) / cfg.cell));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const x = minX + c * cfg.cell, z = minZ + r * cfg.cell;
+        let best = Infinity, bs = null;
+        for (const smp of t.samples) {
+          const dx = x - smp.pos.x, dz = z - smp.pos.z, d2 = dx * dx + dz * dz;
+          if (d2 < best) { best = d2; bs = smp; }
+        }
+        const d = Math.sqrt(best);
+        const along = smoothstep(45, 70, bs.s) * (1 - smoothstep(L - 70, L - 45, bs.s));
+        const w = along * (1 - smoothstep(t.outer * 0.8, t.outer + 10, d));
+        if (w <= 0) continue;
+        const idx = r * cols + c;
+        const coverH = bs.pos.y + top + noiseAt[idx] * 5;
+        heights[idx] = Math.max(heights[idx], lerp(heights[idx], coverH, w));
+      }
+    }
+  }
+
   // ---------- Färbung ----------
   const cLow = new THREE.Color(palette.terrainLow);
   const cMid = new THREE.Color(palette.terrainMid);
@@ -214,43 +239,58 @@ export function buildTerrain(track, mainPath, tunnels, palette) {
     return he + (hd - he) * (1 - u) + (hb - he) * (1 - v);
   }
 
-  return { mesh, heightAt, floorDepth: cfg.floorDepth };
+  return {
+    mesh, heightAt, floorDepth: cfg.floorDepth,
+    widthAt: s => sectionAt(cfg.sections, s, cfg.sectionBlend).width,
+    canyonAt: s => sectionAt(cfg.sections, s, cfg.sectionBlend).canyon
+  };
 }
 
-// Schneidet die Höhlen aus der Landschaft heraus, damit Öffnungen und Innenraum frei bleiben
+// Schneidet die Höhlenöffnungen aus der Landschaft heraus: je Öffnung drei kurze,
+// gerade Zylinder entlang der (gekrümmten) Höhle. Weiter innen liegt die Höhle unter dem Felsrücken.
+const CUT_PIECES = 3, CUT_LEN = 22;
 function applyTunnelCutout(material, tunnels) {
   if (!tunnels.length) return;
-  const A = [], D = [], L = [], R = [];
-  for (let i = 0; i < MAX_TUNNELS; i++) {
-    const t = tunnels[i];
-    A.push(t ? t.path.a.clone() : new THREE.Vector3());
-    D.push(t ? t.path.dir.clone() : new THREE.Vector3(0, 0, 1));
-    L.push(t ? t.path.length : 0);
-    R.push(t ? caveCutRadius(t.def.radius) : 0);
+  const cyl = [];
+  for (const t of tunnels) {
+    const f0 = makeFrame(), f1 = makeFrame();
+    for (const fromEnd of [false, true]) {
+      for (let k = 0; k < CUT_PIECES; k++) {
+        const a = fromEnd ? t.length - k * CUT_LEN : k * CUT_LEN;
+        const b = fromEnd ? Math.max(0, a - CUT_LEN) : Math.min(t.length, a + CUT_LEN);
+        t.path.frameAt(a, f0); t.path.frameAt(b, f1);
+        const start = f0.pos.clone();
+        const dir = f1.pos.clone().sub(f0.pos);
+        const len = dir.length();
+        dir.normalize();
+        // etwas über die Öffnung hinaus nach außen verlängern
+        if (k === 0) start.addScaledVector(dir, -1.5);
+        cyl.push({ a: start, d: dir, l: len + (k === 0 ? 3 : 1), r: caveCutRadius(t.def.radius) });
+      }
+    }
   }
+  const MAX = cyl.length;
+  const A = cyl.map(c => c.a), D = cyl.map(c => c.d), L = cyl.map(c => c.l), R = cyl.map(c => c.r);
   material.onBeforeCompile = shader => {
-    shader.uniforms.uTunA = { value: A };
-    shader.uniforms.uTunDir = { value: D };
-    shader.uniforms.uTunLen = { value: L };
-    shader.uniforms.uTunR = { value: R };
-    shader.uniforms.uTunCount = { value: Math.min(tunnels.length, MAX_TUNNELS) };
+    shader.uniforms.uCutA = { value: A };
+    shader.uniforms.uCutD = { value: D };
+    shader.uniforms.uCutL = { value: L };
+    shader.uniforms.uCutR = { value: R };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vTerrWorld;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vTerrWorld;
-uniform vec3 uTunA[${MAX_TUNNELS}];
-uniform vec3 uTunDir[${MAX_TUNNELS}];
-uniform float uTunLen[${MAX_TUNNELS}];
-uniform float uTunR[${MAX_TUNNELS}];
-uniform int uTunCount;`)
+uniform vec3 uCutA[${MAX}];
+uniform vec3 uCutD[${MAX}];
+uniform float uCutL[${MAX}];
+uniform float uCutR[${MAX}];`)
       .replace('void main() {', `void main() {
-  for (int i = 0; i < ${MAX_TUNNELS}; i++) {
-    if (i >= uTunCount) break;
-    vec3 d = vTerrWorld - uTunA[i];
-    float t = dot(d, uTunDir[i]);
-    if (t > 0.0 && t < uTunLen[i] && length(d - uTunDir[i] * t) < uTunR[i]) discard;
+  for (int i = 0; i < ${MAX}; i++) {
+    vec3 d = vTerrWorld - uCutA[i];
+    float t = dot(d, uCutD[i]);
+    if (t > 0.0 && t < uCutL[i] && length(d - uCutD[i] * t) < uCutR[i]) discard;
   }`);
   };
 }

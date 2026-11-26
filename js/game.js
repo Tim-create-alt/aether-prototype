@@ -3,6 +3,7 @@ import { CONFIG, STYLE } from './config.js';
 import { DEG, clamp, smoothFactor } from './util.js';
 import { makeFrame, frameQuaternion } from './path.js';
 import { buildLevel } from './level.js';
+import { caveRockCenter } from './cave.js';
 import { input, isBoostHeld, calibrate } from './input.js';
 import { sfx, updateEngine } from './audio.js';
 import { computeStars, recordResult, isUnlocked } from './progress.js';
@@ -17,7 +18,7 @@ export const game = {
   passed: 0, perfect: 0, combo: 0, bestCombo: 0,
   boostTimer: 0, boostCharges: 0, boosting: false, speedMult: 1, inBoost: false,
   // Schiff in Bahnkoordinaten: Abstand s entlang der Bahn, Versatz x (rechts) / y (oben)
-  tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0,
+  tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, curveBank: 0,
   respawnTimer: 0,
   snapshot: null
 };
@@ -51,7 +52,7 @@ function resetRun() {
   Object.assign(game, {
     runTime: 0, penalty: 0, errors: 0, crashes: 0, passed: 0, perfect: 0, combo: 0, bestCombo: 0,
     boostTimer: 0, boostCharges: 0, boosting: false, speedMult: 1, inBoost: false,
-    tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, respawnTimer: 0
+    tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, curveBank: 0, respawnTimer: 0
   });
   for (const g of level.gates) { g.state = 'pending'; g.fade = 0; g.look = ''; g.mesh.visible = true; g.mesh.scale.setScalar(1); }
   for (const c of level.checkpoints) c.reached = false;
@@ -102,7 +103,7 @@ function placeShip() {
 
 function cameraCtx() {
   return { path: path(), s: game.s, x: game.x, y: game.y, bank: game.bank, speedMult: game.speedMult,
-    tunnels: level.tunnels, shipPos: ctx.ship.root.position };
+    tunnels: level.tunnels, stations: level.stations, shipPos: ctx.ship.root.position, onTunnel: !!game.tunnel };
 }
 
 // ---------- Checkpoints ----------
@@ -120,7 +121,7 @@ function respawn() {
   Object.assign(game, {
     passed: snap.passed, perfect: snap.perfect, errors: snap.errors,
     combo: snap.combo, bestCombo: snap.bestCombo, boostCharges: snap.boostCharges,
-    tunnel: null, s: snap.s, x: snap.x, y: snap.y, vx: 0, vy: 0, mainS: snap.s, bank: 0,
+    tunnel: null, s: snap.s, x: snap.x, y: snap.y, vx: 0, vy: 0, mainS: snap.s, bank: 0, curveBank: 0,
     boostTimer: 0, boosting: false, speedMult: 1, inBoost: false
   });
   level.gates.forEach((g, i) => {
@@ -193,10 +194,12 @@ export function update(dt) {
 
   placeShip();
 
-  // Schräglage & Nase (nur Optik)
+  // Schräglage & Nase (nur Optik): Lenkung + automatische Neigung in Kurven der Bahn
   const bank = clamp(game.vx / CONFIG.lateralSpeed, -1, 1);
   const pitch = clamp(game.vy / CONFIG.lateralSpeed, -1, 1);
-  game.bank = -bank * CONFIG.maxBank * DEG;
+  const target = clamp(-curvature() * CONFIG.curveBank, -CONFIG.curveBankMax * DEG, CONFIG.curveBankMax * DEG);
+  game.curveBank += (target - game.curveBank) * smoothFactor(3, dt);
+  game.bank = -bank * CONFIG.maxBank * DEG + game.curveBank;
   ctx.ship.body.rotation.z = game.bank;
   ctx.ship.body.rotation.x = pitch * CONFIG.maxPitch * DEG;
   ctx.ship.engineGlow.scale.setScalar(1 + (game.speedMult - 1) * STYLE.engineBoostScale);
@@ -204,6 +207,7 @@ export function update(dt) {
   // Kollisionen & Ereignisse
   if (game.tunnel) {
     if (Math.hypot(game.x, game.y) > game.tunnel.def.radius - CONFIG.shipRadius) crash('Höhlenwand berührt');
+    else checkCaveRocks();
   } else {
     if (!exited) checkGates(prevMainS, prevX, prevY);
     checkCheckpoints(exited ? game.s : prevMainS);
@@ -211,11 +215,22 @@ export function update(dt) {
     if (game.state === 'running') checkMeteors();
     if (game.state === 'running') checkTerrain();
     if (game.state === 'running') checkTunnelWalls();
+    if (game.state === 'running') checkStations();
     if (game.state === 'running') checkBoostZones();
     if (game.state === 'running' && game.s >= level.main.length) finishRun();
   }
 
   if (game.state === 'running' || game.state === 'finished') ctx.ghost.record(game.runTime, ctx.ship.body);
+}
+
+// Seitliche Krümmung der Bahn an der Schiffsposition (1/m, + = Rechtskurve)
+const fA = makeFrame(), fB = makeFrame();
+function curvature() {
+  const p = path();
+  p.frameAt(game.s - 6, fA);
+  p.frameAt(game.s + 6, fB);
+  return ((fB.tangent.x - fA.tangent.x) * fA.right.x + (fB.tangent.y - fA.tangent.y) * fA.right.y +
+          (fB.tangent.z - fA.tangent.z) * fA.right.z) / 12;
 }
 
 function applyCorridor() {
@@ -342,18 +357,33 @@ function checkTerrain() {
   if (p.y - CONFIG.shipRadius < level.terrain.heightAt(p.x, p.z)) crash('Boden berührt');
 }
 
-// Außenwand der Tunnelröhre (wenn man auf der Hauptbahn daran vorbeifliegt)
+// Außen an einer Höhle vorbei: der Fels reicht je nach Richtung unterschiedlich weit
 function checkTunnelWalls() {
   const p = ctx.ship.root.position, sr = CONFIG.shipRadius;
   for (const t of level.tunnels) {
-    const dx = p.x - t.path.a.x, dy = p.y - t.path.a.y, dz = p.z - t.path.a.z;
-    const along = dx * t.path.dir.x + dy * t.path.dir.y + dz * t.path.dir.z;
-    if (along < 0 || along > t.length) continue;
-    const rx = dx - t.path.dir.x * along, ry = dy - t.path.dir.y * along, rz = dz - t.path.dir.z * along;
-    // Außen an der Höhle vorbei: der Fels reicht je nach Richtung unterschiedlich weit
-    const radial = Math.hypot(rx, ry, rz);
-    if (radial < 0.001) continue;
-    if (radial < t.outerAt(rx / radial, ry / radial, rz / radial) + sr) { crash('Felswand berührt'); return; }
+    const c = t.closest(p);
+    if (!c || c.along < 0 || c.along > t.length) continue;
+    // innerhalb der Öffnung (genau an der Grenze) ist kein Fels – nur der Mantel zählt
+    if (c.radial >= t.def.radius - sr && c.radial < t.outerAt(c) + sr) { crash('Felswand berührt'); return; }
+  }
+}
+
+// Felszapfen in der Höhle
+function checkCaveRocks() {
+  const t = game.tunnel;
+  for (const rock of t.def.rocks || []) {
+    const ds = game.s - rock.s;
+    if (Math.abs(ds) > 3) continue;
+    const c = caveRockCenter(t.def, rock);
+    if (Math.hypot(ds * 0.8, game.x - c.x, game.y - c.y) < c.r + CONFIG.shipRadius) { crash('Felszapfen getroffen'); return; }
+  }
+}
+
+// Raumstation: Wand bei Radius (in Bahnkoordinaten)
+function checkStations() {
+  for (const st of level.stations) {
+    if (game.s < st.def.from || game.s > st.def.to) continue;
+    if (Math.hypot(game.x, game.y) > st.def.radius - CONFIG.shipRadius) { crash('Stationswand berührt'); return; }
   }
 }
 

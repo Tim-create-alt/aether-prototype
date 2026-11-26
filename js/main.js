@@ -150,5 +150,5 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // Für automatische Tests im Browser (keine Wirkung im Spiel)
-const testHook = { manual: false, game, scene, camera, TRACKS, input, update, render, startRun, loadTrack, getLevel };
+const testHook = { manual: false, renderer, game, scene, camera, TRACKS, input, update, render, startRun, loadTrack, getLevel };
 window.__aether = testHook;

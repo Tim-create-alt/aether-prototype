@@ -1,4 +1,4 @@
-// Strecke 2 – Planet (Eiswelt): engere Kurven, Höhenwechsel, bewegte Gates, Tunnel rechts herum.
+// Strecke 2 – Planet (Mondschlucht): engere Kurven, Höhenwechsel, bewegte Gates, Höhle links herum.
 import { buildPath } from './builder.js';
 
 const { points, marks: m } = buildPath([
@@ -27,25 +27,22 @@ const apex = 2 * 65 * (1 - Math.cos(55 * Math.PI / 180)) + 60 * Math.sin(55 * Ma
 
 export default {
   id: 'planet-2',
-  name: 'Eisfelder',
+  name: 'Mondschlucht',
   world: 'planet',
   seed: 23,
   targetTime: 42,
   palette: {
-    background: 0x2a4a68,
-    skyTop: 0x050c1c,
-    hemiSky: 0xcfe8ff,
-    hemiGround: 0x10243a,
-    sunColor: 0xd8f0ff,
-    terrainLow: 0x9fc4dc,
-    terrainMid: 0x4f7f9f,
-    terrainHigh: 0x8fb4cc,
-    terrainRock: 0x243a50,
-    terrainCap: 0xf2f8ff,
-    strata: 0.06,
-    scatter: 'crystals',
-    dustColor: 0xffffff,
-    skyBody: { color: 0xa9d8ff, radius: 30, direction: [-0.6, 0.4, -1] }
+    background: 0x5a3c9c, skyTop: 0x0a0a2e, fogNear: 50, fogFar: 410,
+    hemiSky: 0xb8a4ff, hemiGround: 0x10103a, sunColor: 0xd8c8ff, sunIntensity: 1.25, sunDirection: [0, 0.5, -1],
+    terrainLow: 0x1c1c4c, terrainMid: 0x2c3c90, terrainHigh: 0x4c5cbc, terrainRock: 0x141438, strata: 0.1,
+    stars: 400, dustColor: 0xd8b8ff, scatter: 'spires',
+    skyBody: { color: 0xffc4ea, radius: 62, direction: [0, 0.22, -1], ring: false, glow: 0.3 },
+    veins: [
+      { height: -10.5, color: 0xff3af0 },
+      { height: 6, color: 0xb040ff }
+    ],
+    river: { color: 0x5a76f0, width: 0.85, glow: 0.25, roughness: 0.1 },
+    neon: 0xff3af0, neonAccent: 0x40c8ff, finish: 0xff4fa0
   },
   path: points,
   corridor: { x: 17, up: 13, down: 30 },
@@ -60,7 +57,14 @@ export default {
     ],
     peaks: [{ s: bumpMid, x: -(apex + 14), radius: 70, height: 75 }]
   },
-  tunnels: [{ from: m.bumpStart - 12, to: m.bumpEnd + 12, x: -14, y: 0, radius: 5.2 }],
+  tunnels: [{
+    from: m.bumpStart - 12, to: m.bumpEnd + 12, x: -14, y: 0, radius: 5.2,
+    bends: [{ t: 0.28, x: -5, y: 2 }, { t: 0.52, x: 3, y: -3 }, { t: 0.76, x: -3, y: 2 }],
+    rocks: [
+      { s: 65, angle: 270, depth: 2.6 }, { s: 105, angle: 30, depth: 2.6 }, { s: 145, angle: 150, depth: 2.8 },
+      { s: 190, angle: 80, depth: 2.8 }, { s: 235, angle: 300, depth: 2.6 }
+    ]
+  }],
   checkpoints: [{ s: m.bigLeft + 30 }, { s: m.pre + 30 }, { s: m.bumpEnd + 40 }, { s: m.final + 20 }],
   gates: [
     { s: 90, x: 0, y: 0, radius: 5.5 },

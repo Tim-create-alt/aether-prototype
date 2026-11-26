@@ -38,20 +38,18 @@ export default {
   seed: 53,
   targetTime: 43,
   palette: {
-    background: 0x3a1408,
-    skyTop: 0x0a0404,
-    hemiSky: 0xff9a5a,
-    hemiGround: 0x3a0a04,
-    sunColor: 0xffb48a,
-    terrainLow: 0xc8401a,
-    terrainMid: 0x3a1a16,
-    terrainHigh: 0x2a1a1a,
-    terrainRock: 0x1a1010,
-    terrainCap: 0x6a6460,
-    strata: 0.14,
-    scatter: 'embers',
-    dustColor: 0xffa060,
-    skyBody: { color: 0xff8a4a, radius: 42, direction: [0.7, 0.3, -1] }
+    background: 0x4a1a0a, skyTop: 0x0c0303, fogNear: 40, fogFar: 370,
+    hemiSky: 0xff9a5a, hemiGround: 0x3a0a04, sunColor: 0xffa070, sunIntensity: 1.3, sunDirection: [0.6, 0.5, -0.6],
+    terrainLow: 0x2a1410, terrainMid: 0x2c1c1a, terrainHigh: 0x3c2c2a, terrainRock: 0x120a0a, terrainCap: 0x6a625e,
+    strata: 0.1, scatter: 'embers', dustColor: 0xffa060, stars: 200,
+    skyBody: { color: 0xff6a2a, radius: 40, direction: [0.7, 0.25, -1], ring: false, glow: 0.35 },
+    veins: [
+      { height: -8, color: 0xff5a10 },
+      { height: 10, color: 0xffa020 }
+    ],
+    river: { color: 0xff6a18, width: 0.6, unlit: true, crust: 0x1c0c08, foam: 0.9 },
+    beams: { count: 9, colors: [0xff4a10, 0xff8a20] },
+    neon: 0xff7020, neonAccent: 0xffd040, finish: 0xffb040
   },
   path: points,
   corridor: { x: 15, up: 12, down: 30 },
@@ -70,8 +68,16 @@ export default {
     ]
   },
   tunnels: [
-    { from: m.bump1Start - 10, to: m.bump1End + 10, x: 13, y: 0, radius: 4.8 },
-    { from: m.bump2Start - 10, to: m.bump2End + 10, x: -13, y: 0, radius: 4.8 }
+    {
+      from: m.bump1Start - 10, to: m.bump1End + 10, x: 13, y: 0, radius: 4.8,
+      bends: [{ t: 0.35, x: 4, y: -2 }, { t: 0.7, x: -3, y: 2 }],
+      rocks: [{ s: 60, angle: 90, depth: 2.4 }, { s: 110, angle: 240, depth: 2.4 }, { s: 160, angle: 330, depth: 2.6 }]
+    },
+    {
+      from: m.bump2Start - 10, to: m.bump2End + 10, x: -13, y: 0, radius: 4.8,
+      bends: [{ t: 0.3, x: -4, y: 3 }, { t: 0.65, x: 3, y: -2 }],
+      rocks: [{ s: 65, angle: 200, depth: 2.4 }, { s: 115, angle: 60, depth: 2.6 }, { s: 170, angle: 280, depth: 2.4 }]
+    }
   ],
   checkpoints: [{ s: m.pre1 + 30 }, { s: m.mid + 30 }, { s: m.pre2 + 40 }, { s: m.post + 40 }],
   gates: [
