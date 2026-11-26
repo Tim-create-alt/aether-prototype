@@ -72,11 +72,10 @@
   #boost-ui { position: fixed; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
     right: calc(var(--sa-right) + 22px); bottom: calc(var(--sa-bottom) + 24px); }
   #boost-pips { display: flex; gap: 4px; }
-  #boost-pips .pip { width: 12px; height: 6px; border-radius: 2px;
+  #boost-pips .pip { position: relative; overflow: hidden; width: 12px; height: 7px; border-radius: 2px;
     background: rgba(60,255,138,.12); border: 1px solid rgba(60,255,138,.4); }
-  #boost-pips .pip.on { background: var(--green); box-shadow: 0 0 6px rgba(60,255,138,.8); }
-  #boost-time { width: 76px; height: 3px; border-radius: 2px; background: rgba(60,255,138,.12); overflow: hidden; }
-  #boost-time-fill { height: 100%; width: 0%; background: var(--green); box-shadow: 0 0 6px var(--green); }
+  #boost-pips .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+    background: var(--green); box-shadow: 0 0 6px rgba(60,255,138,.8); }
   #boost-btn { width: 76px; height: 76px; border-radius: 50%; cursor: pointer; touch-action: none;
     font: inherit; font-size: 13px; font-weight: 800; letter-spacing: 1px; color: var(--text);
     border: 2px solid var(--green); background: rgba(60,255,138,.22); box-shadow: 0 0 16px rgba(60,255,138,.45);
@@ -168,7 +167,6 @@
     #ov-button { font-size: 16px; padding: 8px 26px; }
     #debug { width: 260px; font-size: 12px; }
     #boost-btn { width: 66px; height: 66px; font-size: 12px; }
-    #boost-time { width: 66px; }
   }
 </style>
 <script type="importmap">
@@ -194,8 +192,7 @@
 
 <div id="boost-ui">
   <div id="boost-pips"></div>
-  <div id="boost-time"><div id="boost-time-fill"></div></div>
-  <button id="boost-btn" aria-label="Boost">BOOST<span id="boost-key">Taste B</span></button>
+  <button id="boost-btn" aria-label="Boost (gedrückt halten)">BOOST<span id="boost-key">B halten</span></button>
 </div>
 
 <div id="flash"></div>
@@ -247,7 +244,7 @@ const CONFIG = {
   missPenalty: 2,          // Sekunden
   boostMultiplier: 1.6,
   boostDuration: 1.5,
-  boostMaxCharges: 5,      // so viele Boost-Ladungen lassen sich speichern (1 pro perfektem Gate)
+  boostMaxCharges: 5,      // max. speicherbare Ladungen (1 pro perfektem Gate); 1 Ladung = boostDuration Sekunden gedrückt halten
 
   // Sensoren
   tiltSensitivity: 1.0,
@@ -841,10 +838,21 @@ canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
 // iOS: Pinch-Zoom-Gesten unterbinden
 document.addEventListener('gesturestart', e => e.preventDefault());
 
-// Boost-Button: reagiert sofort beim Berühren (kein Klick-Verzug), auch während ein Finger am Joystick ist
+// Boost-Button: boostet, solange er gedrückt gehalten wird – auch während ein Finger am Joystick ist
 const boostBtn = document.getElementById('boost-btn');
-boostBtn.addEventListener('pointerdown', e => { e.preventDefault(); useBoostCharge(); });
+const boostPointers = new Set();   // aktive Finger/Maus auf dem Button
+let boostKeyHeld = false;          // Taste B
+boostBtn.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  boostPointers.add(e.pointerId);
+  try { boostBtn.setPointerCapture(e.pointerId); } catch (_) { /* ignorieren */ }
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  boostBtn.addEventListener(type, e => boostPointers.delete(e.pointerId));
+}
 boostBtn.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+boostBtn.addEventListener('contextmenu', e => e.preventDefault());   // kein Menü bei langem Drücken
+function isBoostHeld() { return boostKeyHeld || boostPointers.size > 0; }
 if (isTouchDevice) document.body.classList.add('touch');
 
 function readTouch() {
@@ -887,14 +895,19 @@ addEventListener('keydown', e => {
   if (dir) { keys[dir] = true; e.preventDefault(); return; }
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) onActionKey(); return; }
   if (e.code === 'KeyP')  { if (!e.repeat) togglePause(); return; }
-  if (e.code === 'KeyB')  { if (!e.repeat) useBoostCharge(); return; }
+  if (e.code === 'KeyB')  { boostKeyHeld = true; return; }
   if (e.code === 'Tab')   { e.preventDefault(); if (!e.repeat) toggleDebug(); }
 });
 addEventListener('keyup', e => {
   const dir = KEYMAP[e.code];
   if (dir) keys[dir] = false;
+  if (e.code === 'KeyB') boostKeyHeld = false;
 });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  boostKeyHeld = false;
+  boostPointers.clear();
+});
 
 // Tastatur wirkt in jedem Modus zusätzlich (Desktop-Tests)
 function readInput() {
@@ -926,8 +939,8 @@ const game = {
   combo: 0,
   bestCombo: 0,
   boostTimer: 0,
-  boostPeak: 0,            // längste Restzeit des laufenden Boosts (für die Anzeige)
-  boostCharges: 0,         // gesammelte Boost-Ladungen
+  boostCharges: 0,         // gesammelte Boost-Ladungen (Kommazahl: wird beim Halten stetig verbraucht)
+  boosting: false,         // Spielerin hält gerade den Boost
   speedMult: 1,
   inBoost: false
 };
@@ -939,7 +952,7 @@ function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 function resetGame() {
   Object.assign(game, {
     runTime: 0, penalty: 0, errors: 0, passed: 0, perfect: 0,
-    combo: 0, bestCombo: 0, boostTimer: 0, boostPeak: 0, boostCharges: 0, speedMult: 1, inBoost: false
+    combo: 0, bestCombo: 0, boostTimer: 0, boostCharges: 0, boosting: false, speedMult: 1, inBoost: false
   });
   ship.position.set(0, 0, 0);
   shipVel.x = 0; shipVel.y = 0;
@@ -1086,7 +1099,7 @@ function passGate(g, perfect) {
     game.combo++;
     game.bestCombo = Math.max(game.bestCombo, game.combo);
     if (game.boostCharges < CONFIG.boostMaxCharges) {
-      game.boostCharges++;
+      game.boostCharges = Math.min(CONFIG.boostMaxCharges, game.boostCharges + 1);
       showFeedback('PERFEKT +1 BOOST', 'perfect');
     } else {
       showFeedback('PERFEKT', 'perfect');
@@ -1122,25 +1135,20 @@ function checkBoosts(pos) {
   for (const b of boosts) if (b.box.containsPoint(pos)) inside = true;
   if (inside) {
     if (!game.inBoost) showFeedback('BOOST', 'boost');
-    // läuft ab dem Verlassen der Zone ab; ein längerer, gesammelter Boost wird nicht verkürzt
-    setBoostTimer(Math.max(game.boostTimer, CONFIG.boostDuration));
+    game.boostTimer = CONFIG.boostDuration;   // läuft ab dem Verlassen der Zone ab
   }
   game.inBoost = inside;
 }
 
-function setBoostTimer(t) {
-  if (game.boostTimer <= 0) game.boostPeak = 0;   // neuer Boost beginnt
-  game.boostTimer = t;
-  game.boostPeak = Math.max(game.boostPeak, t);
-}
-
-// Eine gesammelte Ladung einsetzen: verlängert den Boost um boostDuration.
-// Mehrmals schnell drücken = alles auf einmal (lange Boost-Phase), einzeln = nacheinander.
-function useBoostCharge() {
-  if (game.state !== 'running' || game.boostCharges <= 0) return;
-  game.boostCharges--;
-  setBoostTimer(game.boostTimer + CONFIG.boostDuration);
-  if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) { /* ignorieren */ } }
+// Gesammelter Boost: wirkt nur, solange gedrückt gehalten wird, und verbraucht dabei
+// pro boostDuration Sekunden eine Ladung. Loslassen stoppt den Boost, der Rest bleibt erhalten.
+function updateChargeBoost(dt) {
+  const wantsBoost = isBoostHeld() && game.boostCharges > 0;
+  if (wantsBoost && !game.boosting && navigator.vibrate) {
+    try { navigator.vibrate(30); } catch (_) { /* ignorieren */ }
+  }
+  game.boosting = wantsBoost;
+  if (wantsBoost) game.boostCharges = Math.max(0, game.boostCharges - dt / CONFIG.boostDuration);
 }
 
 function checkFinish(pos) {
@@ -1149,6 +1157,7 @@ function checkFinish(pos) {
 
 function crash(reason) {
   game.state = 'crashed';
+  game.boosting = false;
   if (navigator.vibrate) { try { navigator.vibrate(200); } catch (_) { /* ignorieren */ } }
   shipBody.visible = false;      // Schiff zerbricht in Funken
   spawnCrashFx(ship.position);
@@ -1172,6 +1181,7 @@ function saveBestTime(t) {
 
 function finishRun() {
   game.state = 'finished';
+  game.boosting = false;
   const total = game.runTime + game.penalty;
   const prevBest = loadBestTime();
   const isNewBest = prevBest === null || total < prevBest;
@@ -1201,7 +1211,8 @@ function update(dt) {
 
   // Geschwindigkeit (Boost blendet weich ein und aus)
   game.boostTimer = Math.max(0, game.boostTimer - dt);
-  const targetMult = game.boostTimer > 0 ? CONFIG.boostMultiplier : 1;
+  updateChargeBoost(dt);
+  const targetMult = game.boostTimer > 0 || game.boosting ? CONFIG.boostMultiplier : 1;
   game.speedMult += (targetMult - game.speedMult) * smoothFactor(CONFIG.boostSmoothing, dt);
 
   // Seitliche Bewegung mit Trägheit (input wird im GAME LOOP gelesen)
@@ -1311,33 +1322,33 @@ function updateHud(dt) {
 }
 
 // ---------- Boost-Anzeige ----------
-const boostPips = [];
+// 5 Segmente; das gerade verbrauchte Segment leert sich stetig
+const boostPipFills = [];
 {
   const container = document.getElementById('boost-pips');
   for (let i = 0; i < CONFIG.boostMaxCharges; i++) {
     const pip = document.createElement('div');
     pip.className = 'pip';
+    const fill = document.createElement('div');
+    fill.className = 'fill';
+    pip.appendChild(fill);
     container.appendChild(pip);
-    boostPips.push(pip);
+    boostPipFills.push(fill);
   }
 }
-const boostTimeFill = document.getElementById('boost-time-fill');
 
 function updateBoostUi() {
   const charges = game.boostCharges;
-  if (hudCache.charges !== charges) {
-    hudCache.charges = charges;
-    boostPips.forEach((pip, i) => pip.classList.toggle('on', i < charges));
+  const key = charges.toFixed(3);
+  if (hudCache.charges !== key) {
+    hudCache.charges = key;
+    boostPipFills.forEach((fill, i) => { fill.style.width = `${clamp(charges - i, 0, 1) * 100}%`; });
   }
-  const active = game.boostTimer > 0;
-  const look = active ? 'active' : charges > 0 ? 'ready' : 'empty';
+  const look = game.boosting ? 'active' : charges > 0 ? 'ready' : 'empty';
   if (hudCache.boostLook !== look) {
     hudCache.boostLook = look;
     boostBtn.className = look;
   }
-  const remaining = active && game.boostPeak > 0 ? game.boostTimer / game.boostPeak : 0;
-  const width = `${(remaining * 100).toFixed(1)}%`;
-  if (hudCache.boostTime !== width) { hudCache.boostTime = width; boostTimeFill.style.width = width; }
 }
 
 // Kleiner Hinweis oben (z. B. Sensoren abgelehnt)
