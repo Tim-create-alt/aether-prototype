@@ -538,7 +538,8 @@ const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 const CONTROL_MODES = {
   A: { label: 'A – Neigen + Touch',  desc: 'Hoch/runter: iPhone kippen · Links/rechts: Daumen links/rechts halten', tilt: true },
   B: { label: 'B – Rollen + Wischen', desc: 'Hoch/runter: Finger halten und ziehen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true },
-  C: { label: 'C – Touch-Joystick',   desc: 'Joystick links unten steuert alles', tilt: false }
+  C: { label: 'C – Touch-Joystick',   desc: 'Joystick links unten steuert alles', tilt: false },
+  D: { label: 'D – Nur Neigen',       desc: 'Hoch/runter: iPhone kippen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true }
 };
 let controlMode = loadControlMode();
 
@@ -755,8 +756,8 @@ function readInput() {
   readTouch();
   let tiltX = 0, tiltY = 0;
   if (sensor.hasReading) {
-    if (controlMode === 'A') tiltY = tiltAxis(relativePitch());
-    else if (controlMode === 'B') tiltX = tiltAxis(relativeRoll());
+    if (controlMode === 'A' || controlMode === 'D') tiltY = tiltAxis(relativePitch());
+    if (controlMode === 'B' || controlMode === 'D') tiltX = tiltAxis(relativeRoll());
   }
   const keyX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   const keyY = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
