@@ -1,0 +1,1378 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>AETHER – Prototyp v0.1</title>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --cyan: #43c6f5;
+    --green: #3cff8a;
+    --red: #ff4b3c;
+    --text: #e6f6ff;
+    --muted: #8fb3c7;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    touch-action: none; overscroll-behavior: none;
+  }
+  button { touch-action: manipulation; }
+  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; touch-action: none; }
+
+  /* Safe Areas (Notch / Dynamic Island / Home-Indikator) */
+  :root {
+    --sa-top: env(safe-area-inset-top, 0px);
+    --sa-right: env(safe-area-inset-right, 0px);
+    --sa-bottom: env(safe-area-inset-bottom, 0px);
+    --sa-left: env(safe-area-inset-left, 0px);
+  }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+  .hud-val { font-variant-numeric: tabular-nums; text-shadow: 0 0 8px rgba(67,198,245,.6); }
+  #hud-time { position: absolute; top: calc(var(--sa-top) + 14px); left: calc(var(--sa-left) + 18px);
+    font-size: 22px; font-weight: 600; letter-spacing: .5px; }
+  #hud-right { position: absolute; top: calc(var(--sa-top) + 14px); right: calc(var(--sa-right) + 64px);
+    text-align: right; font-size: 16px; line-height: 1.45; }
+  #hud-notice { position: absolute; top: calc(var(--sa-top) + 52px); left: 50%; transform: translateX(-50%);
+    max-width: 80%; text-align: center; font-size: 14px; padding: 6px 12px; border-radius: 8px;
+    background: rgba(10,14,26,.8); border: 1px solid rgba(255,170,60,.5); color: #ffd29a; opacity: 0; }
+  #hud-errors.has-errors { color: #ff8a7a; text-shadow: 0 0 8px rgba(255,75,60,.6); }
+  #hud-combo { position: absolute; top: calc(var(--sa-top) + 12px); left: 50%; transform: translateX(-50%);
+    font-size: 22px; font-weight: 700; color: var(--green); text-shadow: 0 0 10px rgba(60,255,138,.7); }
+  #hud-feedback { position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 40px; font-weight: 800; letter-spacing: 4px; opacity: 0; white-space: nowrap; }
+  #hud-feedback.perfect { color: var(--green); text-shadow: 0 0 16px rgba(60,255,138,.8); }
+  #hud-feedback.miss    { color: var(--red);   text-shadow: 0 0 16px rgba(255,75,60,.8); }
+  #hud-feedback.boost   { color: var(--green); text-shadow: 0 0 16px rgba(60,255,138,.8); }
+  #hud-progress { position: absolute; left: calc(var(--sa-left) + 18px); right: calc(var(--sa-right) + 18px);
+    bottom: calc(var(--sa-bottom) + 10px); height: 3px;
+    background: rgba(67,198,245,.18); border-radius: 2px; overflow: hidden; }
+  #hud-progress-fill { height: 100%; width: 0%; background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+
+  #flash { position: fixed; inset: 0; background: #ff5a3c; opacity: 0; pointer-events: none; z-index: 2; }
+
+  /* ---------- Touch-Joystick (Modus C) ---------- */
+  #joystick { position: fixed; z-index: 1; pointer-events: none; border-radius: 50%;
+    left: calc(var(--sa-left) + 28px); bottom: calc(var(--sa-bottom) + 24px);
+    border: 2px solid rgba(67,198,245,.4); background: rgba(67,198,245,.06); }
+  #joystick[hidden] { display: none; }
+  #joystick-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
+    border-radius: 50%; background: rgba(67,198,245,.35); border: 1px solid var(--cyan);
+    box-shadow: 0 0 12px rgba(67,198,245,.5); }
+
+  /* ---------- Hochformat-Hinweis ---------- */
+  #rotate { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; background: var(--bg); text-align: center; padding: 24px; }
+  #rotate[hidden] { display: none; }
+  #rotate .icon { font-size: 56px; color: var(--cyan); text-shadow: 0 0 16px rgba(67,198,245,.7); }
+  #rotate .text { font-size: 22px; font-weight: 700; }
+
+  #gear { position: fixed; top: calc(var(--sa-top) + 10px); right: calc(var(--sa-right) + 12px); z-index: 5; width: 40px; height: 40px;
+    border-radius: 50%; border: 1px solid rgba(67,198,245,.4); background: rgba(10,14,26,.6);
+    color: var(--cyan); font-size: 20px; cursor: pointer; line-height: 1; }
+  #gear:hover { background: rgba(67,198,245,.15); }
+
+  /* ---------- Overlay (Start / Pause / Crash / Ziel) ---------- */
+  #overlay { position: fixed; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center;
+    background: rgba(5,8,16,.55); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+  #overlay[hidden] { display: none; }
+  #overlay.tappable { cursor: pointer; }
+  #overlay .card { text-align: center; padding: 28px 40px; min-width: 300px; max-height: calc(100% - 16px);
+    overflow-y: auto; touch-action: pan-y;
+    border: 1px solid rgba(67,198,245,.35); border-radius: 14px; background: rgba(10,14,26,.85);
+    box-shadow: 0 0 40px rgba(67,198,245,.15); }
+  #ov-title { margin: 0 0 4px; font-size: 44px; letter-spacing: 10px; font-weight: 800; color: var(--cyan);
+    text-shadow: 0 0 18px rgba(67,198,245,.7); }
+  #ov-title.crash { color: var(--red); text-shadow: 0 0 18px rgba(255,75,60,.7); letter-spacing: 6px; }
+  #ov-title.finish { color: var(--green); text-shadow: 0 0 18px rgba(60,255,138,.7); letter-spacing: 6px; }
+  #ov-sub { color: var(--muted); margin-bottom: 16px; }
+  #ov-body { margin-bottom: 18px; line-height: 1.6; }
+  #ov-body table { margin: 0 auto; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #ov-body td { padding: 2px 10px; text-align: left; }
+  #ov-body td:last-child { text-align: right; font-weight: 600; }
+  #ov-body .new-best { color: var(--green); font-weight: 700; }
+  #ov-button { font: inherit; font-size: 18px; font-weight: 700; letter-spacing: 1px; padding: 10px 30px;
+    border-radius: 999px; border: 1px solid var(--cyan); background: rgba(67,198,245,.15); color: var(--text);
+    cursor: pointer; }
+  #ov-button:hover { background: rgba(67,198,245,.3); }
+  #ov-button[hidden] { display: none; }
+  #ov-hint { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .modes { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .mode-btn { font: inherit; font-size: 14px; padding: 8px 12px; border-radius: 8px; cursor: pointer;
+    color: var(--text); background: rgba(67,198,245,.08); border: 1px solid rgba(67,198,245,.3); }
+  .mode-btn.active { background: rgba(67,198,245,.3); border-color: var(--cyan); font-weight: 700; }
+  #ov-mode-desc { font-size: 13px; color: var(--muted); min-height: 1.4em; }
+  .warn { color: #ffd29a; font-size: 13px; margin-top: 6px; }
+
+  /* ---------- Debug-Panel ---------- */
+  #debug { position: fixed; top: calc(var(--sa-top) + 58px); right: calc(var(--sa-right) + 12px); z-index: 6;
+    width: 290px; max-height: calc(100% - var(--sa-top) - var(--sa-bottom) - 70px); touch-action: pan-y;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 14px; font-size: 13px; border-radius: 10px;
+    background: rgba(10,14,26,.92); border: 1px solid rgba(67,198,245,.35); }
+  #debug[hidden] { display: none; }
+  #debug h3 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  #debug h3:first-child { margin-top: 0; }
+  #debug .row { display: grid; grid-template-columns: 1fr 48px; gap: 2px 8px; margin-bottom: 6px; align-items: center; }
+  #debug .row label { grid-column: 1 / -1; color: var(--text); }
+  #debug .row input[type=range] { width: 100%; accent-color: var(--cyan); }
+  #debug .row .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--cyan); }
+  #debug .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  #debug select, #debug button { font: inherit; color: var(--text); background: rgba(67,198,245,.12);
+    border: 1px solid rgba(67,198,245,.4); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+  #debug button:disabled { opacity: .4; cursor: not-allowed; }
+  #debug .note { color: var(--muted); font-size: 11px; }
+  #debug .buttons { display: flex; gap: 8px; margin-top: 10px; }
+  #debug .buttons button { flex: 1; }
+  #dbg-fps { font-variant-numeric: tabular-nums; color: var(--cyan); font-weight: 600; }
+  #debug .sensor { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  #debug .sensor span:nth-child(even) { text-align: right; color: var(--cyan); }
+
+  /* ---------- Kleine Bildschirme (iPhone quer) ---------- */
+  @media (max-height: 500px) {
+    #hud-time { font-size: 18px; }
+    #hud-right { font-size: 14px; }
+    #hud-combo { font-size: 18px; }
+    #hud-feedback { font-size: 30px; letter-spacing: 3px; }
+    #overlay .card { padding: 16px 24px; min-width: 0; }
+    #ov-title { font-size: 30px; letter-spacing: 6px; }
+    #ov-sub { margin-bottom: 10px; }
+    #ov-body { margin-bottom: 12px; line-height: 1.4; }
+    #ov-button { font-size: 16px; padding: 8px 26px; }
+    #debug { width: 260px; font-size: 12px; }
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div id="hud-time" class="hud-val">00:00.00</div>
+  <div id="hud-combo" class="hud-val"></div>
+  <div id="hud-right" class="hud-val">
+    <div id="hud-gates">Gates 0 / 0</div>
+    <div id="hud-errors">Fehler 0</div>
+  </div>
+  <div id="hud-notice"></div>
+  <div id="hud-feedback"></div>
+  <div id="hud-progress"><div id="hud-progress-fill"></div></div>
+</div>
+
+<div id="joystick" hidden><div id="joystick-knob"></div></div>
+
+<div id="flash"></div>
+
+<div id="rotate" hidden>
+  <div class="icon">⟳</div>
+  <div class="text">Bitte iPhone drehen</div>
+  <div style="color: var(--muted)">AETHER wird im Querformat gespielt.</div>
+</div>
+
+<button id="gear" title="Debug-Panel (Tab)" aria-label="Debug-Panel">⚙</button>
+
+<div id="overlay">
+  <div class="card">
+    <h1 id="ov-title">AETHER</h1>
+    <div id="ov-sub">Prototyp v0.1</div>
+    <div id="ov-body"></div>
+    <button id="ov-button">Start</button>
+    <div id="ov-hint"></div>
+  </div>
+</div>
+
+<div id="debug" hidden></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ==========================================================================
+   CONFIG – alle Stellschrauben an einem Ort
+   ========================================================================== */
+const CONFIG = {
+  // Bewegung
+  forwardSpeed: 40,        // Einheiten pro Sekunde
+  lateralSpeed: 18,        // max. Seitwärts-/Höhengeschwindigkeit
+  acceleration: 6,         // wie schnell die Zielgeschwindigkeit erreicht wird
+  damping: 4,              // wie schnell die Bewegung beim Loslassen abklingt
+  corridor: { x: 14, y: 10 },
+  shipRadius: 0.8,
+
+  // Optik
+  maxBank: 35,             // Grad
+  maxPitch: 15,            // Grad
+  cameraOffset: { x: 0, y: 2.5, z: 9 },
+  cameraSmoothing: 5,
+  baseFov: 70,
+
+  // Gameplay
+  perfectRatio: 0.35,
+  missPenalty: 2,          // Sekunden
+  boostMultiplier: 1.6,
+  boostDuration: 1.5,
+
+  // Sensoren
+  tiltSensitivity: 1.0,
+  tiltDeadzone: 2,         // Grad
+  tiltMaxAngle: 25,        // Grad Neigung = volle Auslenkung
+  invertPitch: false,
+
+  // --- Ergänzt (nicht in der Spezifikation, nötig um magische Zahlen zu vermeiden) ---
+  maxDeltaTime: 0.05,      // Sekunden, Obergrenze für deltaTime
+  boostSmoothing: 3,       // wie weich der Boost ein- und ausblendet
+  cameraLookAhead: 14,     // Kamera schaut so weit vor das Schiff
+  cameraRoll: 0.3,         // Anteil der Schiffsschräglage, den die Kamera mitrollt
+  gateTube: 0.22,          // Dicke des Gate-Rings (nur Optik)
+  gateFadeTime: 0.6,       // Sekunden, bis durchflogene Gates ausgeblendet sind
+  feedbackDuration: 0.8,   // Sekunden für „PERFEKT“ / „VERFEHLT“
+  noticeDuration: 4,       // Sekunden für Hinweise (z. B. Sensoren abgelehnt)
+  fogNear: 30,
+  fogFar: 230,
+  tiltSmoothing: 12,       // Glättung der Sensorwerte (höher = direkter)
+  touchDragRange: 70,      // Pixel Fingerweg für volle Auslenkung (Modus B)
+  joystickRadius: 60,      // Pixel (Modus C)
+  joystickDeadzone: 0.12   // Anteil des Radius ohne Wirkung (Modus C)
+};
+
+// Bereiche der Schieberegler im Debug-Panel
+const CONFIG_RANGES = {
+  forwardSpeed:    { min: 10,  max: 120, step: 1,    group: 'Flug' },
+  lateralSpeed:    { min: 4,   max: 40,  step: 0.5,  group: 'Flug' },
+  acceleration:    { min: 0.5, max: 20,  step: 0.1,  group: 'Flug' },
+  damping:         { min: 0.5, max: 20,  step: 0.1,  group: 'Flug' },
+  cameraSmoothing: { min: 0.5, max: 20,  step: 0.1,  group: 'Flug' },
+  tiltSensitivity: { min: 0.2, max: 3,   step: 0.05, group: 'Sensoren' },
+  tiltDeadzone:    { min: 0,   max: 10,  step: 0.5,  group: 'Sensoren' },
+  tiltMaxAngle:    { min: 5,   max: 60,  step: 1,    group: 'Sensoren' },
+  tiltSmoothing:   { min: 1,   max: 30,  step: 0.5,  group: 'Sensoren' }
+};
+
+// Farben & Darstellung
+const STYLE = {
+  background: 0x0a0e1a,
+  accent: 0x43c6f5,
+  shipBody: 0xe8edf2,
+  shipDark: 0x7d8a99,
+  cockpit: 0x0d2a3a,
+  gate: 0x43c6f5,
+  gateNext: 0xd4f6ff,
+  gatePassed: 0x3cff8a,
+  gateMissed: 0xff3c3c,
+  gateOpacity: 0.45,
+  gateMissedOpacity: 0.55,
+  gateRadialSegments: 12,
+  gateTubularSegments: 64,
+  obstacle: 0xff5a3c,
+  obstacleEdge: 0xffb199,
+  obstacleGlow: 0.35,
+  boost: 0x3cff8a,
+  boostOpacity: 0.12,
+  finish: 0xffffff,
+  finishBar: 0.3,
+  finishOpacity: 0.06,
+  corridorLine: 0x43c6f5,
+  corridorOpacity: 0.18,
+  corridorStartZ: 30,
+  grid: 0x1b4a66,
+  gridY: -40,
+  gridSize: 2400,
+  gridDivisions: 120,
+  starCount: 1600,
+  starColor: 0x9fdcff,
+  starSize: 0.35,
+  starSpreadX: 120,
+  starMinY: -35,
+  starMaxY: 70,
+  starMargin: 250,
+  ambientIntensity: 0.55,
+  sunIntensity: 1.1,
+  cameraNear: 0.1,
+  cameraFar: 600,
+  engineBoostScale: 1.2,
+  flashOpacity: 0.55,
+  fpsInterval: 0.5         // Sekunden zwischen FPS-Aktualisierungen
+};
+
+const STORAGE_KEYS = {
+  bestPrefix: 'aether.best.',
+  controlMode: 'aether.controlMode'
+};
+
+/* ==========================================================================
+   TRACK DATA – die Strecke wird ausschließlich hier definiert
+   ========================================================================== */
+const TRACK = {
+  name: "Training 01",
+  length: 900,                       // Ziellinie bei z = -900
+  gates: [
+    { z: -80,  x:  0,  y: 0,  radius: 6,   type: "static" },
+    { z: -150, x:  6,  y: 0,  radius: 5.5, type: "static" },
+    { z: -220, x: -6,  y: 2,  radius: 5.5, type: "static" },
+    { z: -290, x:  0,  y: 6,  radius: 5,   type: "static" },
+    { z: -360, x:  0,  y: -3, radius: 5,   type: "static" },
+    { z: -440, x:  5,  y: 3,  radius: 4.5, type: "moving", axis: "x", amplitude: 4, frequency: 0.5 },
+    { z: -530, x: -4,  y: 0,  radius: 4.5, type: "static" },
+    { z: -620, x:  0,  y: 0,  radius: 4,   type: "moving", axis: "y", amplitude: 3, frequency: 0.7 },
+    { z: -720, x:  7,  y: -2, radius: 4,   type: "static" },
+    { z: -820, x:  0,  y: 0,  radius: 3.5, type: "static" }
+  ],
+  obstacles: [
+    { z: -330, x: -5, y: 0, w: 4, h: 14, d: 4 },
+    { z: -580, x:  4, y: 2, w: 6, h: 4,  d: 4 }
+  ],
+  boosts: [
+    { z: -480, x: 0, y: 0, w: 10, h: 10, d: 30 }
+  ]
+};
+
+/* ==========================================================================
+   SCENE SETUP
+   ========================================================================== */
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(STYLE.background);
+scene.fog = new THREE.Fog(STYLE.background, CONFIG.fogNear, CONFIG.fogFar);
+
+scene.add(new THREE.AmbientLight(0xffffff, STYLE.ambientIntensity));
+const sun = new THREE.DirectionalLight(0xffffff, STYLE.sunIntensity);
+sun.position.set(5, 10, 7);
+scene.add(sun);
+
+// Bodengitter weit unter der Strecke
+const grid = new THREE.GridHelper(STYLE.gridSize, STYLE.gridDivisions, STYLE.grid, STYLE.grid);
+grid.position.set(0, STYLE.gridY, -TRACK.length / 2);
+scene.add(grid);
+
+// Schwebende Partikel entlang der gesamten Strecke (Geschwindigkeitsgefühl)
+{
+  const positions = new Float32Array(STYLE.starCount * 3);
+  const zStart = STYLE.starMargin;
+  const zEnd = -(TRACK.length + STYLE.starMargin);
+  for (let i = 0; i < STYLE.starCount; i++) {
+    positions[i * 3]     = (Math.random() * 2 - 1) * STYLE.starSpreadX;
+    positions[i * 3 + 1] = STYLE.starMinY + Math.random() * (STYLE.starMaxY - STYLE.starMinY);
+    positions[i * 3 + 2] = zStart + Math.random() * (zEnd - zStart);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  scene.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: STYLE.starColor, size: STYLE.starSize })));
+}
+
+// Korridor-Kanten (dezente Linien an den vier Ecken des Flugkorridors)
+{
+  const cx = CONFIG.corridor.x, cy = CONFIG.corridor.y;
+  const z0 = STYLE.corridorStartZ, z1 = -TRACK.length;
+  const pts = [];
+  for (const [x, y] of [[-cx, -cy], [cx, -cy], [-cx, cy], [cx, cy]]) {
+    pts.push(x, y, z0, x, y, z1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  scene.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color: STYLE.corridorLine, transparent: true, opacity: STYLE.corridorOpacity
+  })));
+}
+
+// Gates
+const gates = TRACK.gates.map(def => {
+  const mat = new THREE.MeshBasicMaterial({ color: STYLE.gate, transparent: true, opacity: STYLE.gateOpacity });
+  const geo = new THREE.TorusGeometry(def.radius, CONFIG.gateTube, STYLE.gateRadialSegments, STYLE.gateTubularSegments);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(def.x, def.y, def.z);
+  scene.add(mesh);
+  return { def, mesh, mat, state: 'pending', fade: 0 };
+});
+
+// Hindernisse
+const obstacles = TRACK.obstacles.map(def => {
+  const geo = new THREE.BoxGeometry(def.w, def.h, def.d);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: STYLE.obstacle, emissive: STYLE.obstacle, emissiveIntensity: STYLE.obstacleGlow
+  }));
+  mesh.position.set(def.x, def.y, def.z);
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: STYLE.obstacleEdge })));
+  scene.add(mesh);
+  const box = new THREE.Box3().setFromCenterAndSize(
+    new THREE.Vector3(def.x, def.y, def.z), new THREE.Vector3(def.w, def.h, def.d));
+  return { def, box };
+});
+
+// Boost-Zonen
+const boosts = TRACK.boosts.map(def => {
+  const geo = new THREE.BoxGeometry(def.w, def.h, def.d);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color: STYLE.boost, transparent: true, opacity: STYLE.boostOpacity, side: THREE.DoubleSide, depthWrite: false
+  }));
+  mesh.position.set(def.x, def.y, def.z);
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: STYLE.boost })));
+  scene.add(mesh);
+  const box = new THREE.Box3().setFromCenterAndSize(
+    new THREE.Vector3(def.x, def.y, def.z), new THREE.Vector3(def.w, def.h, def.d));
+  return { def, box };
+});
+
+// Ziellinie: leuchtender Rahmen in Korridorgröße
+{
+  const w = CONFIG.corridor.x * 2, h = CONFIG.corridor.y * 2, t = STYLE.finishBar;
+  const mat = new THREE.MeshBasicMaterial({ color: STYLE.finish });
+  const finish = new THREE.Group();
+  for (const [bw, bh, x, y] of [[w, t, 0, h / 2], [w, t, 0, -h / 2], [t, h, w / 2, 0], [t, h, -w / 2, 0]]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, t), mat);
+    bar.position.set(x, y, 0);
+    finish.add(bar);
+  }
+  finish.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
+    color: STYLE.finish, transparent: true, opacity: STYLE.finishOpacity, side: THREE.DoubleSide, depthWrite: false
+  })));
+  finish.position.z = -TRACK.length;
+  scene.add(finish);
+}
+
+/* ==========================================================================
+   SHIP – aus Grundformen, Spitze zeigt nach −Z
+   ========================================================================== */
+const ship = new THREE.Group();       // trägt die Position
+const shipBody = new THREE.Group();   // trägt Schräglage und Neigung (nur Optik)
+ship.add(shipBody);
+scene.add(ship);
+
+const DEG = Math.PI / 180;
+{
+  const bodyMat = new THREE.MeshStandardMaterial({ color: STYLE.shipBody, metalness: 0.3, roughness: 0.45 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: STYLE.shipDark, metalness: 0.4, roughness: 0.5 });
+  const accentMat = new THREE.MeshBasicMaterial({ color: STYLE.accent });
+
+  const hull = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.4, 10), bodyMat);
+  hull.rotation.x = -Math.PI / 2;                 // Kegelspitze nach −Z
+  shipBody.add(hull);
+
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8),
+    new THREE.MeshStandardMaterial({ color: STYLE.cockpit, emissive: STYLE.accent, emissiveIntensity: 0.25 }));
+  cockpit.scale.set(1, 0.8, 2);
+  cockpit.position.set(0, 0.2, -0.1);
+  shipBody.add(cockpit);
+
+  const wings = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.07, 0.9), bodyMat);
+  wings.position.set(0, -0.08, 0.4);
+  shipBody.add(wings);
+
+  for (const side of [-1, 1]) {
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.95), accentMat);
+    tip.position.set(side * 1.4, -0.08, 0.4);
+    shipBody.add(tip);
+  }
+
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.6), darkMat);
+  fin.position.set(0, 0.32, 0.85);
+  shipBody.add(fin);
+
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.3, 12), darkMat);
+  nozzle.rotation.x = Math.PI / 2;
+  nozzle.position.z = 1.2;
+  shipBody.add(nozzle);
+}
+
+// Leuchtendes Triebwerk hinten
+const engineGlow = new THREE.Mesh(
+  new THREE.SphereGeometry(0.26, 12, 8),
+  new THREE.MeshBasicMaterial({ color: STYLE.accent, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
+);
+engineGlow.position.z = 1.38;
+engineGlow.scale.set(1, 1, 1.6);
+shipBody.add(engineGlow);
+
+const shipVel = { x: 0, y: 0 };
+
+/* ==========================================================================
+   CAMERA – weiche Third-Person-Verfolgerkamera
+   ========================================================================== */
+const camera = new THREE.PerspectiveCamera(CONFIG.baseFov, innerWidth / innerHeight, STYLE.cameraNear, STYLE.cameraFar);
+const camLookTarget = new THREE.Vector3();
+
+function snapCamera() {
+  camera.position.set(
+    ship.position.x + CONFIG.cameraOffset.x,
+    ship.position.y + CONFIG.cameraOffset.y,
+    ship.position.z + CONFIG.cameraOffset.z);
+  updateCamera(0);
+}
+
+function updateCamera(dt) {
+  const k = 1 - Math.exp(-CONFIG.cameraSmoothing * dt);
+  camera.position.x += (ship.position.x + CONFIG.cameraOffset.x - camera.position.x) * k;
+  camera.position.y += (ship.position.y + CONFIG.cameraOffset.y - camera.position.y) * k;
+  // Z folgt direkt, damit der Abstand zum Schiff unabhängig von der Geschwindigkeit bleibt
+  camera.position.z = ship.position.z + CONFIG.cameraOffset.z;
+
+  camLookTarget.set(ship.position.x, ship.position.y, ship.position.z - CONFIG.cameraLookAhead);
+  camera.lookAt(camLookTarget);
+  camera.rotateZ(shipBody.rotation.z * CONFIG.cameraRoll);   // leicht mitrollen
+}
+
+function onResize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', onResize);
+
+/* ==========================================================================
+   INPUT – Tastatur, Touch, Neigungssensoren
+   ========================================================================== */
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+// ---------- Steuerungsmodus ----------
+const CONTROL_MODES = {
+  A: { label: 'A – Neigen + Touch',  desc: 'Hoch/runter: iPhone kippen · Links/rechts: Daumen links/rechts halten', tilt: true },
+  B: { label: 'B – Rollen + Wischen', desc: 'Hoch/runter: Finger halten und ziehen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true },
+  C: { label: 'C – Touch-Joystick',   desc: 'Joystick links unten steuert alles', tilt: false }
+};
+let controlMode = loadControlMode();
+
+function loadControlMode() {
+  try {
+    const m = localStorage.getItem(STORAGE_KEYS.controlMode);
+    return m in CONTROL_MODES ? m : 'A';
+  } catch (_) { return 'A'; }
+}
+function setControlMode(m) {
+  if (!(m in CONTROL_MODES)) return;
+  controlMode = m;
+  try { localStorage.setItem(STORAGE_KEYS.controlMode, m); } catch (_) { /* ignorieren */ }
+  touches.clear();
+  onControlModeChanged();   // UI synchronisieren (HUD-Abschnitt)
+}
+
+// ---------- Neigungssensoren ----------
+const sensor = {
+  listening: false,
+  permission: 'unknown',     // unknown | granted | denied | not-needed
+  hasReading: false,
+  raw: { alpha: null, beta: null, gamma: null },
+  pitch: 0, roll: 0,         // Grad, bezogen auf den Bildschirm (Querformat-korrigiert)
+  smoothPitch: 0, smoothRoll: 0,
+  zeroPitch: 0, zeroRoll: 0, // Kalibrierungs-Nullpunkt
+  calibratePending: false
+};
+
+function screenAngle() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+  if (typeof window.orientation === 'number') return window.orientation;   // ältere iOS-Versionen
+  return 0;
+}
+
+// Rechnet beta/gamma über den Schwerkraftvektor in Bildschirmkoordinaten um.
+// So bleiben die Achsen in beiden Querformat-Richtungen korrekt, und es gibt keinen
+// Sprung, wenn das iPhone fast senkrecht gehalten wird (gamma kippt dort um ±90°).
+function computeTilt(betaDeg, gammaDeg) {
+  const b = betaDeg * DEG, g = gammaDeg * DEG;
+  // Richtung „nach unten“ im Gerätekoordinatensystem (x rechts, y oben, z aus dem Display)
+  const dx = Math.sin(g) * Math.cos(b);
+  const dy = -Math.sin(b);
+  const dz = -Math.cos(g) * Math.cos(b);
+  // In Bildschirmkoordinaten drehen (Bildschirm ist um screenAngle gegen das Gerät gedreht)
+  const a = screenAngle() * DEG, ca = Math.cos(a), sa = Math.sin(a);
+  const sx = dx * ca - dy * sa;
+  const sy = dx * sa + dy * ca;
+  sensor.pitch = Math.atan2(-sy, -dz) / DEG;               // 0 = flach, 90 = aufrecht; + = zu sich kippen
+  sensor.roll = Math.atan2(sx, Math.hypot(sy, dz)) / DEG;  // + = rechte Seite nach unten (Lenkrad rechts)
+}
+
+function onDeviceOrientation(e) {
+  if (e.beta == null || e.gamma == null) return;
+  sensor.raw.alpha = e.alpha; sensor.raw.beta = e.beta; sensor.raw.gamma = e.gamma;
+  computeTilt(e.beta, e.gamma);
+  if (!sensor.hasReading) {
+    sensor.hasReading = true;
+    sensor.smoothPitch = sensor.pitch;
+    sensor.smoothRoll = sensor.roll;
+  }
+  if (sensor.calibratePending) calibrate();
+}
+
+function enableSensors() {
+  if (sensor.listening) return;
+  addEventListener('deviceorientation', onDeviceOrientation);
+  sensor.listening = true;
+}
+
+function needsSensorPermission() {
+  return typeof DeviceOrientationEvent !== 'undefined' &&
+         typeof DeviceOrientationEvent.requestPermission === 'function';
+}
+
+// WICHTIG (iOS): muss synchron direkt aus einem Tap-Handler aufgerufen werden.
+function requestSensorPermission() {
+  if (!needsSensorPermission()) {
+    sensor.permission = 'not-needed';
+    enableSensors();
+    return Promise.resolve(true);
+  }
+  if (sensor.permission === 'granted') return Promise.resolve(true);
+  let request;
+  try { request = DeviceOrientationEvent.requestPermission(); }
+  catch (err) { request = Promise.reject(err); }
+  return request
+    .then(result => {
+      const ok = result === 'granted';
+      sensor.permission = ok ? 'granted' : 'denied';
+      if (ok) enableSensors();
+      return ok;
+    })
+    .catch(() => { sensor.permission = 'denied'; return false; });
+}
+
+function calibrate() {
+  if (!sensor.hasReading) { sensor.calibratePending = true; return; }
+  sensor.zeroPitch = sensor.pitch;
+  sensor.zeroRoll = sensor.roll;
+  sensor.smoothPitch = sensor.pitch;
+  sensor.smoothRoll = sensor.roll;
+  sensor.calibratePending = false;
+}
+
+function updateSensors(dt) {
+  if (!sensor.hasReading) return;
+  const k = smoothFactor(CONFIG.tiltSmoothing, dt);
+  sensor.smoothPitch += wrapDeg(sensor.pitch - sensor.smoothPitch) * k;
+  sensor.smoothRoll += wrapDeg(sensor.roll - sensor.smoothRoll) * k;
+}
+
+function wrapDeg(d) { return ((d + 180) % 360 + 360) % 360 - 180; }
+
+// Totzone → Skalierung auf −1…+1 über tiltMaxAngle → Empfindlichkeit → Clamping
+function tiltAxis(deg) {
+  const a = Math.abs(deg);
+  if (a <= CONFIG.tiltDeadzone) return 0;
+  const range = Math.max(CONFIG.tiltMaxAngle - CONFIG.tiltDeadzone, Number.EPSILON);
+  return clamp(Math.sign(deg) * (a - CONFIG.tiltDeadzone) / range * CONFIG.tiltSensitivity, -1, 1);
+}
+function relativePitch() { return wrapDeg(sensor.smoothPitch - sensor.zeroPitch); }
+function relativeRoll()  { return wrapDeg(sensor.smoothRoll - sensor.zeroRoll); }
+
+if (!needsSensorPermission()) enableSensors();   // Android / Desktop: keine Abfrage nötig
+
+// ---------- Touch ----------
+const touches = new Map();   // identifier → { startX, startY, x, y }
+const touchInput = { x: 0, y: 0 };
+const joystickEl = document.getElementById('joystick');
+const joystickKnob = document.getElementById('joystick-knob');
+joystickEl.style.width = joystickEl.style.height = `${CONFIG.joystickRadius * 2}px`;
+
+function onTouchStart(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    touches.set(t.identifier, { startX: t.clientX, startY: t.clientY, x: t.clientX, y: t.clientY });
+  }
+}
+function onTouchMove(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const s = touches.get(t.identifier);
+    if (s) { s.x = t.clientX; s.y = t.clientY; }
+  }
+}
+function onTouchEnd(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) touches.delete(t.identifier);
+}
+canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+// iOS: Pinch-Zoom-Gesten unterbinden
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+function readTouch() {
+  touchInput.x = 0;
+  touchInput.y = 0;
+  const half = innerWidth / 2;
+  let knobX = 0, knobY = 0;
+
+  if (controlMode === 'A') {
+    // Daumen auf linker / rechter Bildschirmhälfte
+    let left = false, right = false;
+    for (const t of touches.values()) { if (t.x < half) left = true; else right = true; }
+    touchInput.x = (right ? 1 : 0) - (left ? 1 : 0);
+  } else if (controlMode === 'B') {
+    // Finger halten und vertikal ziehen
+    const t = touches.values().next().value;
+    if (t) touchInput.y = clamp((t.startY - t.y) / CONFIG.touchDragRange, -1, 1);
+  } else if (controlMode === 'C') {
+    // Joystick: Berührung, die auf der linken Hälfte beginnt
+    let t = null;
+    for (const s of touches.values()) if (s.startX < half) { t = s; break; }
+    if (t) {
+      const r = joystickEl.getBoundingClientRect();
+      let dx = (t.x - (r.left + r.width / 2)) / CONFIG.joystickRadius;
+      let dy = ((r.top + r.height / 2) - t.y) / CONFIG.joystickRadius;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) { dx /= len; dy /= len; }
+      knobX = dx; knobY = dy;
+      if (len >= CONFIG.joystickDeadzone) { touchInput.x = dx; touchInput.y = dy; }
+    }
+    joystickKnob.style.transform =
+      `translate(${knobX * CONFIG.joystickRadius}px, ${-knobY * CONFIG.joystickRadius}px)`;
+  }
+}
+const KEYMAP = {
+  ArrowUp: 'up',    KeyW: 'up',
+  ArrowDown: 'down', KeyS: 'down',
+  ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right'
+};
+const keys = { up: false, down: false, left: false, right: false };
+const input = { x: 0, y: 0 };   // jeweils −1 … +1
+
+addEventListener('keydown', e => {
+  const dir = KEYMAP[e.code];
+  if (dir) { keys[dir] = true; e.preventDefault(); return; }
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) onActionKey(); return; }
+  if (e.code === 'KeyP')  { if (!e.repeat) togglePause(); return; }
+  if (e.code === 'Tab')   { e.preventDefault(); if (!e.repeat) toggleDebug(); }
+});
+addEventListener('keyup', e => {
+  const dir = KEYMAP[e.code];
+  if (dir) keys[dir] = false;
+});
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// Tastatur wirkt in jedem Modus zusätzlich (Desktop-Tests)
+function readInput() {
+  readTouch();
+  let tiltX = 0, tiltY = 0;
+  if (sensor.hasReading) {
+    if (controlMode === 'A') tiltY = tiltAxis(relativePitch());
+    else if (controlMode === 'B') tiltX = tiltAxis(relativeRoll());
+  }
+  const keyX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const keyY = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+  input.x = clamp(keyX + touchInput.x + tiltX, -1, 1);
+  input.y = clamp(keyY + touchInput.y + tiltY, -1, 1);
+  if (CONFIG.invertPitch) input.y = -input.y;
+}
+
+/* ==========================================================================
+   GAMEPLAY
+   ========================================================================== */
+const game = {
+  state: 'start',          // start | running | paused | crashed | finished
+  runTime: 0,
+  penalty: 0,
+  errors: 0,
+  passed: 0,
+  perfect: 0,
+  combo: 0,
+  bestCombo: 0,
+  boostTimer: 0,
+  speedMult: 1,
+  inBoost: false
+};
+const prevPos = new THREE.Vector3();
+
+function smoothFactor(rate, dt) { return 1 - Math.exp(-rate * dt); }
+function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+function resetGame() {
+  Object.assign(game, {
+    runTime: 0, penalty: 0, errors: 0, passed: 0, perfect: 0,
+    combo: 0, bestCombo: 0, boostTimer: 0, speedMult: 1, inBoost: false
+  });
+  ship.position.set(0, 0, 0);
+  shipVel.x = 0; shipVel.y = 0;
+  shipBody.rotation.set(0, 0, 0);
+  for (const g of gates) {
+    g.state = 'pending';
+    g.fade = 0;
+    g.mesh.visible = true;
+  }
+  updateGatePositions(0);
+  updateGateVisuals(0);
+  snapCamera();
+  hudReset();
+}
+
+function startRun() {
+  resetGame();
+  calibrate();             // aktuelle Haltung = Nullpunkt
+  game.state = 'running';
+  hideOverlay();
+}
+
+// Start-Button: auf iOS wird hier (direkt im Tap) die Sensor-Berechtigung angefragt
+function onStartPressed() {
+  const permission = requestSensorPermission();
+  permission.then(ok => {
+    if (game.state !== 'start') return;
+    if (!ok && CONTROL_MODES[controlMode].tilt) {
+      setControlMode('C');
+      showNotice(window.isSecureContext
+        ? 'Bewegungssensoren nicht freigegeben – Touch-Joystick (Modus C) ist aktiv.'
+        : 'Bewegungssensoren brauchen HTTPS – Touch-Joystick (Modus C) ist aktiv.');
+    }
+    startRun();
+  });
+}
+
+function onActionKey() {
+  if (game.state === 'start') onStartPressed();
+  else if (game.state === 'crashed' || game.state === 'finished') startRun();
+}
+
+function togglePause() {
+  if (game.state === 'running') {
+    game.state = 'paused';
+    showOverlay({ title: 'PAUSE', sub: '', body: '', button: 'Weiter', hint: 'P zum Fortsetzen' });
+  } else if (game.state === 'paused') {
+    game.state = 'running';
+    hideOverlay();
+  }
+}
+
+function gateCenterX(def, t) {
+  return def.x + (def.type === 'moving' && def.axis === 'x' ? Math.sin(t * 2 * Math.PI * def.frequency) * def.amplitude : 0);
+}
+function gateCenterY(def, t) {
+  return def.y + (def.type === 'moving' && def.axis === 'y' ? Math.sin(t * 2 * Math.PI * def.frequency) * def.amplitude : 0);
+}
+function updateGatePositions(t) {
+  for (const g of gates) g.mesh.position.set(gateCenterX(g.def, t), gateCenterY(g.def, t), g.def.z);
+}
+
+// Das nächste noch offene Gate vor dem Schiff (größtes z unter den offenen Gates)
+function nextGate() {
+  let best = null;
+  for (const g of gates) {
+    if (g.state === 'pending' && (!best || g.def.z > best.def.z)) best = g;
+  }
+  return best;
+}
+
+function updateGateVisuals(dt) {
+  const next = nextGate();
+  for (const g of gates) {
+    if (g.state === 'pending') {
+      const isNext = g === next;
+      g.mat.color.setHex(isNext ? STYLE.gateNext : STYLE.gate);
+      g.mat.opacity = isNext ? 1 : STYLE.gateOpacity;
+    } else if (g.state === 'passed') {
+      g.fade = Math.max(0, g.fade - dt);
+      g.mat.color.setHex(STYLE.gatePassed);
+      g.mat.opacity = g.fade / CONFIG.gateFadeTime;
+      g.mesh.visible = g.fade > 0;
+    } else if (g.state === 'missed') {
+      g.mat.color.setHex(STYLE.gateMissed);
+      g.mat.opacity = STYLE.gateMissedOpacity;
+    }
+  }
+}
+
+function checkGates(from, to) {
+  for (const g of gates) {
+    if (g.state !== 'pending') continue;
+    const gz = g.def.z;
+    if (!(from.z > gz && to.z <= gz)) continue;
+
+    // Position des Schiffs exakt beim Durchstoßen der Gate-Ebene
+    const t = (from.z - gz) / (from.z - to.z);
+    const px = from.x + (to.x - from.x) * t;
+    const py = from.y + (to.y - from.y) * t;
+    const dist = Math.hypot(px - g.mesh.position.x, py - g.mesh.position.y);
+    const r = g.def.radius, sr = CONFIG.shipRadius;
+
+    if (dist < r - sr) {
+      passGate(g, dist < r * CONFIG.perfectRatio);
+    } else if (dist <= r + sr) {
+      crash('Ring berührt');
+      return;
+    } else {
+      missGate(g);
+    }
+  }
+}
+
+function passGate(g, perfect) {
+  g.state = 'passed';
+  g.fade = CONFIG.gateFadeTime;
+  game.passed++;
+  if (perfect) {
+    game.perfect++;
+    game.combo++;
+    game.bestCombo = Math.max(game.bestCombo, game.combo);
+    showFeedback('PERFEKT', 'perfect');
+  } else {
+    game.combo = 0;
+  }
+}
+
+function missGate(g) {
+  g.state = 'missed';
+  game.errors++;
+  game.penalty += CONFIG.missPenalty;
+  game.combo = 0;
+  showFeedback(`VERFEHLT +${CONFIG.missPenalty} s`, 'miss');
+}
+
+function checkObstacles(pos) {
+  for (const o of obstacles) {
+    if (o.box.distanceToPoint(pos) < CONFIG.shipRadius) { crash('Hindernis getroffen'); return; }
+  }
+}
+
+function checkCorridor(pos) {
+  if (Math.abs(pos.x) + CONFIG.shipRadius >= CONFIG.corridor.x ||
+      Math.abs(pos.y) + CONFIG.shipRadius >= CONFIG.corridor.y) {
+    crash('Korridorrand berührt');
+  }
+}
+
+function checkBoosts(pos) {
+  let inside = false;
+  for (const b of boosts) if (b.box.containsPoint(pos)) inside = true;
+  if (inside) {
+    if (!game.inBoost) showFeedback('BOOST', 'boost');
+    game.boostTimer = CONFIG.boostDuration;   // läuft ab dem Verlassen der Zone ab
+  }
+  game.inBoost = inside;
+}
+
+function checkFinish(pos) {
+  if (pos.z <= -TRACK.length) finishRun();
+}
+
+function crash(reason) {
+  game.state = 'crashed';
+  if (navigator.vibrate) { try { navigator.vibrate(200); } catch (_) { /* ignorieren */ } }
+  flashScreen();
+  showOverlay({
+    title: 'CRASH', titleClass: 'crash', sub: reason, body: '',
+    button: 'Neustart', hint: 'Tippen oder Leertaste für Neustart'
+  });
+}
+
+function loadBestTime() {
+  try {
+    const v = parseFloat(localStorage.getItem(STORAGE_KEYS.bestPrefix + TRACK.name));
+    return Number.isFinite(v) ? v : null;
+  } catch (_) { return null; }
+}
+function saveBestTime(t) {
+  try { localStorage.setItem(STORAGE_KEYS.bestPrefix + TRACK.name, String(t)); } catch (_) { /* ignorieren */ }
+}
+
+function finishRun() {
+  game.state = 'finished';
+  const total = game.runTime + game.penalty;
+  const prevBest = loadBestTime();
+  const isNewBest = prevBest === null || total < prevBest;
+  if (isNewBest) saveBestTime(total);
+  const best = isNewBest ? total : prevBest;
+
+  showOverlay({
+    title: 'ZIEL', titleClass: 'finish', sub: TRACK.name,
+    body: `
+      <table>
+        <tr><td>Zeit</td><td>${formatTime(total)}</td></tr>
+        <tr><td>davon Strafzeit</td><td>${formatTime(game.penalty)}</td></tr>
+        <tr><td>Fehler</td><td>${game.errors}</td></tr>
+        <tr><td>Perfekte Gates</td><td>${game.perfect} / ${gates.length}</td></tr>
+        <tr><td>Beste Combo</td><td>${game.bestCombo}×</td></tr>
+        <tr><td>Bestzeit</td><td>${formatTime(best)}${isNewBest ? ' <span class="new-best">NEU!</span>' : ''}</td></tr>
+      </table>`,
+    button: 'Nochmal fliegen', hint: 'oder Leertaste'
+  });
+}
+
+function update(dt) {
+  if (game.state !== 'running') return;
+
+  game.runTime += dt;
+  updateGatePositions(game.runTime);
+
+  // Geschwindigkeit (Boost blendet weich ein und aus)
+  game.boostTimer = Math.max(0, game.boostTimer - dt);
+  const targetMult = game.boostTimer > 0 ? CONFIG.boostMultiplier : 1;
+  game.speedMult += (targetMult - game.speedMult) * smoothFactor(CONFIG.boostSmoothing, dt);
+
+  // Seitliche Bewegung mit Trägheit (input wird im GAME LOOP gelesen)
+  shipVel.x += (input.x * CONFIG.lateralSpeed - shipVel.x) * smoothFactor(input.x !== 0 ? CONFIG.acceleration : CONFIG.damping, dt);
+  shipVel.y += (input.y * CONFIG.lateralSpeed - shipVel.y) * smoothFactor(input.y !== 0 ? CONFIG.acceleration : CONFIG.damping, dt);
+
+  prevPos.copy(ship.position);
+  ship.position.x += shipVel.x * dt;
+  ship.position.y += shipVel.y * dt;
+  ship.position.z -= CONFIG.forwardSpeed * game.speedMult * dt;
+
+  // Schräglage & Nase (nur Optik)
+  const bank = clamp(shipVel.x / CONFIG.lateralSpeed, -1, 1);
+  const pitch = clamp(shipVel.y / CONFIG.lateralSpeed, -1, 1);
+  shipBody.rotation.z = -bank * CONFIG.maxBank * DEG;
+  shipBody.rotation.x = pitch * CONFIG.maxPitch * DEG;
+  engineGlow.scale.setScalar(1 + (game.speedMult - 1) * STYLE.engineBoostScale);
+
+  // Kollisionen & Ereignisse
+  checkGates(prevPos, ship.position);
+  if (game.state === 'running') checkObstacles(ship.position);
+  if (game.state === 'running') checkCorridor(ship.position);
+  if (game.state === 'running') checkBoosts(ship.position);
+  if (game.state === 'running') checkFinish(ship.position);
+
+  updateGateVisuals(dt);
+}
+
+/* ==========================================================================
+   HUD
+   ========================================================================== */
+const el = {
+  time: document.getElementById('hud-time'),
+  combo: document.getElementById('hud-combo'),
+  gates: document.getElementById('hud-gates'),
+  errors: document.getElementById('hud-errors'),
+  feedback: document.getElementById('hud-feedback'),
+  progress: document.getElementById('hud-progress-fill'),
+  flash: document.getElementById('flash'),
+  overlay: document.getElementById('overlay'),
+  ovTitle: document.getElementById('ov-title'),
+  ovSub: document.getElementById('ov-sub'),
+  ovBody: document.getElementById('ov-body'),
+  ovButton: document.getElementById('ov-button'),
+  ovHint: document.getElementById('ov-hint'),
+  gear: document.getElementById('gear'),
+  debug: document.getElementById('debug'),
+  notice: document.getElementById('hud-notice'),
+  rotate: document.getElementById('rotate')
+};
+
+const hudCache = {};
+function setText(key, node, text) {
+  if (hudCache[key] !== text) { hudCache[key] = text; node.textContent = text; }
+}
+
+function formatTime(seconds) {
+  const cs = Math.floor(seconds * 100);
+  const m = Math.floor(cs / 6000);
+  const s = Math.floor(cs / 100) % 60;
+  const c = cs % 100;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+}
+
+let feedbackTimer = 0;
+function showFeedback(text, kind) {
+  el.feedback.textContent = text;
+  el.feedback.className = kind;
+  feedbackTimer = CONFIG.feedbackDuration;
+  el.feedback.style.opacity = 1;
+}
+
+function flashScreen() {
+  el.flash.style.transition = 'none';
+  el.flash.style.opacity = STYLE.flashOpacity;
+  void el.flash.offsetWidth;                       // Neustart der Transition erzwingen
+  el.flash.style.transition = 'opacity 0.5s ease-out';
+  el.flash.style.opacity = 0;
+}
+
+function hudReset() {
+  feedbackTimer = 0;
+  el.feedback.style.opacity = 0;
+  updateHud(0);
+}
+
+function updateHud(dt) {
+  setText('time', el.time, formatTime(game.runTime + game.penalty));
+  setText('gates', el.gates, `Gates ${game.passed} / ${gates.length}`);
+  setText('errors', el.errors, `Fehler ${game.errors}`);
+  el.errors.classList.toggle('has-errors', game.errors > 0);
+  setText('combo', el.combo, game.combo >= 2 ? `${game.combo}× COMBO` : '');
+
+  const progress = clamp(-ship.position.z / TRACK.length, 0, 1);
+  const width = `${(progress * 100).toFixed(1)}%`;
+  if (hudCache.progress !== width) { hudCache.progress = width; el.progress.style.width = width; }
+
+  if (feedbackTimer > 0 && game.state !== 'paused') {
+    feedbackTimer = Math.max(0, feedbackTimer - dt);
+    el.feedback.style.opacity = Math.min(1, (feedbackTimer / CONFIG.feedbackDuration) * 2);
+  }
+
+  if (noticeTimer > 0) {
+    noticeTimer = Math.max(0, noticeTimer - dt);
+    el.notice.style.opacity = Math.min(1, noticeTimer);
+  }
+}
+
+// Kleiner Hinweis oben (z. B. Sensoren abgelehnt)
+let noticeTimer = 0;
+function showNotice(text) {
+  el.notice.textContent = text;
+  el.notice.style.opacity = 1;
+  noticeTimer = CONFIG.noticeDuration;
+}
+
+// ---------- Startbildschirm ----------
+function showStartScreen() {
+  const modeButtons = Object.entries(CONTROL_MODES)
+    .map(([m, def]) => `<button class="mode-btn" data-mode="${m}">${def.label}</button>`).join('');
+  showOverlay({
+    title: 'AETHER', sub: 'Prototyp v0.1',
+    body: `<div class="modes">${modeButtons}</div><div id="ov-mode-desc"></div>`,
+    button: 'Start',
+    hint: isTouchDevice ? 'Halte das iPhone beim Start so, wie du fliegen willst.'
+                        : 'oder Leertaste · Pfeiltasten/WASD steuern · P Pause · Tab Debug'
+  });
+  for (const b of el.ovBody.querySelectorAll('.mode-btn')) {
+    b.addEventListener('click', e => { e.stopPropagation(); setControlMode(b.dataset.mode); });
+  }
+  onControlModeChanged();
+}
+
+// Alle Stellen, die den Steuerungsmodus anzeigen, synchron halten
+function onControlModeChanged() {
+  for (const b of el.ovBody.querySelectorAll('.mode-btn')) b.classList.toggle('active', b.dataset.mode === controlMode);
+  const desc = document.getElementById('ov-mode-desc');
+  if (desc) desc.textContent = CONTROL_MODES[controlMode].desc;
+  const select = document.getElementById('dbg-mode');
+  if (select) select.value = controlMode;
+  joystickEl.hidden = controlMode !== 'C';
+  updateModeWarning();
+}
+
+function updateModeWarning() {
+  const warn = document.getElementById('dbg-mode-warn');
+  if (!warn) return;
+  warn.textContent = CONTROL_MODES[controlMode].tilt && sensor.permission === 'denied'
+    ? 'Sensoren nicht freigegeben – Neigung wirkt nicht. Safari neu starten und erneut zustimmen.' : '';
+}
+
+// ---------- Hochformat & App-Wechsel ----------
+const portraitQuery = matchMedia('(orientation: portrait)');
+function checkOrientation() {
+  const portrait = isTouchDevice && portraitQuery.matches;
+  el.rotate.hidden = !portrait;
+  if (portrait && game.state === 'running') togglePause();
+}
+if (portraitQuery.addEventListener) portraitQuery.addEventListener('change', checkOrientation);
+else portraitQuery.addListener(checkOrientation);   // ältere Safari-Versionen
+addEventListener('resize', checkOrientation);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && game.state === 'running') togglePause();
+});
+
+// ---------- Overlay ----------
+function showOverlay({ title, titleClass = '', sub = '', body = '', button = '', hint = '' }) {
+  el.ovTitle.textContent = title;
+  el.ovTitle.className = titleClass;
+  el.ovSub.textContent = sub;
+  el.ovSub.hidden = !sub;
+  el.ovBody.innerHTML = body;
+  el.ovButton.textContent = button;
+  el.ovButton.hidden = !button;
+  el.ovHint.textContent = hint;
+  el.overlay.classList.toggle('tappable', game.state === 'crashed');
+  el.overlay.hidden = false;
+}
+function hideOverlay() { el.overlay.hidden = true; }
+
+function onOverlayActivate() {
+  if (game.state === 'paused') togglePause();
+  else onActionKey();
+}
+el.ovButton.addEventListener('click', e => { e.stopPropagation(); e.currentTarget.blur(); onOverlayActivate(); });
+// Beim Crash startet ein Tipp irgendwo auf das Overlay neu
+el.overlay.addEventListener('click', () => { if (game.state === 'crashed') onActionKey(); });
+
+// ---------- Debug-Panel ----------
+function toggleDebug() { el.debug.hidden = !el.debug.hidden; }
+el.gear.addEventListener('click', e => { e.currentTarget.blur(); toggleDebug(); });
+
+function decimalsOf(step) { const s = String(step); return s.includes('.') ? s.split('.')[1].length : 0; }
+
+function buildDebugPanel() {
+  const root = el.debug;
+  root.innerHTML = '';
+  const h = text => { const n = document.createElement('h3'); n.textContent = text; root.appendChild(n); return n; };
+
+  h('Leistung');
+  const fpsLine = document.createElement('div');
+  fpsLine.className = 'line';
+  fpsLine.innerHTML = '<span>FPS</span><span id="dbg-fps">–</span>';
+  root.appendChild(fpsLine);
+
+  let currentGroup = null;
+  for (const [key, range] of Object.entries(CONFIG_RANGES)) {
+    if (range.group !== currentGroup) {
+      currentGroup = range.group;
+      h(currentGroup);
+    }
+    const row = document.createElement('div');
+    row.className = 'row';
+    const id = `dbg-${key}`;
+    const label = document.createElement('label');
+    label.htmlFor = id; label.textContent = key;
+    const slider = document.createElement('input');
+    Object.assign(slider, { type: 'range', id, min: range.min, max: range.max, step: range.step, value: CONFIG[key] });
+    const val = document.createElement('span');
+    val.className = 'val';
+    const fmt = v => Number(v).toFixed(decimalsOf(range.step));
+    val.textContent = fmt(CONFIG[key]);
+    slider.addEventListener('input', () => {
+      CONFIG[key] = parseFloat(slider.value);
+      val.textContent = fmt(CONFIG[key]);
+    });
+    row.append(label, slider, val);
+    root.appendChild(row);
+  }
+
+  const invLine = document.createElement('label');
+  invLine.className = 'line';
+  invLine.innerHTML = '<span>invertPitch</span>';
+  const inv = document.createElement('input');
+  inv.type = 'checkbox';
+  inv.checked = CONFIG.invertPitch;
+  inv.addEventListener('change', () => { CONFIG.invertPitch = inv.checked; });
+  invLine.appendChild(inv);
+  root.appendChild(invLine);
+
+  h('Steuerung');
+  const modeLine = document.createElement('div');
+  modeLine.className = 'line';
+  modeLine.innerHTML = '<span>Modus</span>';
+  const select = document.createElement('select');
+  select.id = 'dbg-mode';
+  for (const [v, def] of Object.entries(CONTROL_MODES)) {
+    const o = document.createElement('option'); o.value = v; o.textContent = def.label; select.appendChild(o);
+  }
+  select.value = controlMode;
+  select.addEventListener('change', () => {
+    setControlMode(select.value);
+    // Falls noch nicht gefragt: Berechtigung nachholen (die Auswahl ist eine Nutzeraktion)
+    if (CONTROL_MODES[controlMode].tilt && sensor.permission === 'unknown') {
+      requestSensorPermission().then(updateModeWarning);
+    }
+  });
+  modeLine.appendChild(select);
+  root.appendChild(modeLine);
+  const warn = document.createElement('div');
+  warn.id = 'dbg-mode-warn';
+  warn.className = 'warn';
+  root.appendChild(warn);
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = 'Die Tastatur funktioniert in jedem Modus zusätzlich.';
+  root.appendChild(note);
+
+  h('Sensorwerte');
+  const sensorBox = document.createElement('div');
+  sensorBox.className = 'sensor';
+  for (const [id, label] of [
+    ['alpha', 'alpha'], ['beta', 'beta'], ['gamma', 'gamma'],
+    ['angle', 'Bildschirmwinkel'], ['pitch', 'Kippen (relativ)'], ['roll', 'Rollen (relativ)'],
+    ['input', 'Eingabe x / y'], ['perm', 'Berechtigung']
+  ]) {
+    const l = document.createElement('span'); l.textContent = label;
+    const v = document.createElement('span'); v.id = `dbg-s-${id}`; v.textContent = '–';
+    sensorBox.append(l, v);
+  }
+  root.appendChild(sensorBox);
+
+  const buttons = document.createElement('div');
+  buttons.className = 'buttons';
+  const calib = document.createElement('button');
+  calib.textContent = 'Kalibrieren';
+  calib.addEventListener('click', e => {
+    e.currentTarget.blur();
+    calibrate();
+    calib.textContent = sensor.hasReading ? 'Kalibriert ✓' : 'Keine Sensordaten';
+    setTimeout(() => { calib.textContent = 'Kalibrieren'; }, 1500);
+  });
+  const copy = document.createElement('button');
+  copy.textContent = 'Werte kopieren';
+  copy.addEventListener('click', async e => {
+    e.currentTarget.blur();
+    const json = JSON.stringify(CONFIG, null, 2);
+    let ok = false;
+    try { await navigator.clipboard.writeText(json); ok = true; } catch (_) {
+      // Fallback für Umgebungen ohne Clipboard-API
+      const ta = document.createElement('textarea');
+      ta.value = json; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      ta.remove();
+    }
+    copy.textContent = ok ? 'Kopiert ✓' : 'Fehler – siehe Konsole';
+    if (!ok) console.log(json);
+    setTimeout(() => { copy.textContent = 'Werte kopieren'; }, 1500);
+  });
+  buttons.append(calib, copy);
+  root.appendChild(buttons);
+}
+buildDebugPanel();
+
+const sensorEls = {};
+for (const id of ['alpha', 'beta', 'gamma', 'angle', 'pitch', 'roll', 'input', 'perm']) {
+  sensorEls[id] = document.getElementById(`dbg-s-${id}`);
+}
+const PERMISSION_LABELS = { unknown: 'noch nicht gefragt', granted: 'erteilt', denied: 'abgelehnt', 'not-needed': 'nicht nötig' };
+function fmtDeg(v) { return v == null ? '–' : `${v.toFixed(1)}°`; }
+function updateSensorDisplay() {
+  if (el.debug.hidden) return;
+  setText('s-alpha', sensorEls.alpha, fmtDeg(sensor.raw.alpha));
+  setText('s-beta', sensorEls.beta, fmtDeg(sensor.raw.beta));
+  setText('s-gamma', sensorEls.gamma, fmtDeg(sensor.raw.gamma));
+  setText('s-angle', sensorEls.angle, `${screenAngle()}°`);
+  setText('s-pitch', sensorEls.pitch, sensor.hasReading ? fmtDeg(relativePitch()) : '–');
+  setText('s-roll', sensorEls.roll, sensor.hasReading ? fmtDeg(relativeRoll()) : '–');
+  setText('s-input', sensorEls.input, `${input.x.toFixed(2)} / ${input.y.toFixed(2)}`);
+  setText('s-perm', sensorEls.perm, PERMISSION_LABELS[sensor.permission]);
+}
+
+let fpsFrames = 0, fpsTime = 0;
+const fpsEl = document.getElementById('dbg-fps');
+function updateFps(rawDt) {
+  fpsFrames++;
+  fpsTime += rawDt;
+  if (fpsTime >= STYLE.fpsInterval) {
+    if (!el.debug.hidden) fpsEl.textContent = Math.round(fpsFrames / fpsTime);
+    fpsFrames = 0; fpsTime = 0;
+  }
+}
+
+/* ==========================================================================
+   GAME LOOP
+   ========================================================================== */
+resetGame();
+showStartScreen();
+checkOrientation();
+
+let lastTime = performance.now();
+function frame(now) {
+  const rawDt = Math.max(0, (now - lastTime) / 1000);
+  lastTime = now;
+  const dt = Math.min(rawDt, CONFIG.maxDeltaTime);
+
+  updateSensors(dt);
+  readInput();
+  update(dt);
+  updateCamera(dt);
+  updateHud(dt);
+  updateSensorDisplay();
+  updateFps(rawDt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
