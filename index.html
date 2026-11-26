@@ -59,7 +59,7 @@
 
   #flash { position: fixed; inset: 0; background: #ff5a3c; opacity: 0; pointer-events: none; z-index: 2; }
 
-  /* ---------- Touch-Joystick (Modus C) ---------- */
+  /* ---------- Touch-Joystick ---------- */
   #joystick { position: fixed; z-index: 1; pointer-events: none; border-radius: 50%;
     left: calc(var(--sa-left) + 28px); bottom: calc(var(--sa-bottom) + 24px);
     border: 2px solid rgba(67,198,245,.4); background: rgba(67,198,245,.06); }
@@ -223,7 +223,7 @@ const CONFIG = {
   // Sensoren
   tiltSensitivity: 1.0,
   tiltDeadzone: 2,         // Grad
-  tiltMaxAngle: 25,        // Grad Neigung = volle Auslenkung
+  tiltMaxAngle: 20,        // Grad Neigung = volle Auslenkung
   invertPitch: false,
 
   // --- Ergänzt (nicht in der Spezifikation, nötig um magische Zahlen zu vermeiden) ---
@@ -238,9 +238,8 @@ const CONFIG = {
   fogNear: 30,
   fogFar: 230,
   tiltSmoothing: 12,       // Glättung der Sensorwerte (höher = direkter)
-  touchDragRange: 70,      // Pixel Fingerweg für volle Auslenkung (Modus B)
-  joystickRadius: 60,      // Pixel (Modus C)
-  joystickDeadzone: 0.12   // Anteil des Radius ohne Wirkung (Modus C)
+  joystickRadius: 60,      // Pixel (Touch-Joystick)
+  joystickDeadzone: 0.12   // Anteil des Radius ohne Wirkung (Touch-Joystick)
 };
 
 // Bereiche der Schieberegler im Debug-Panel
@@ -536,18 +535,17 @@ const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
 // ---------- Steuerungsmodus ----------
 const CONTROL_MODES = {
-  A: { label: 'A – Neigen + Touch',  desc: 'Hoch/runter: iPhone kippen · Links/rechts: Daumen links/rechts halten', tilt: true },
-  B: { label: 'B – Rollen + Wischen', desc: 'Hoch/runter: Finger halten und ziehen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true },
-  C: { label: 'C – Touch-Joystick',   desc: 'Joystick links unten steuert alles', tilt: false },
-  D: { label: 'D – Nur Neigen',       desc: 'Hoch/runter: iPhone kippen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true }
+  C: { label: 'Touch-Joystick', desc: 'Joystick links unten steuert alles', tilt: false },
+  D: { label: 'Neigen',         desc: 'Hoch/runter: iPhone kippen · Links/rechts: iPhone wie ein Lenkrad drehen', tilt: true }
 };
+const DEFAULT_CONTROL_MODE = 'C';
 let controlMode = loadControlMode();
 
 function loadControlMode() {
   try {
     const m = localStorage.getItem(STORAGE_KEYS.controlMode);
-    return m in CONTROL_MODES ? m : 'A';
-  } catch (_) { return 'A'; }
+    return m in CONTROL_MODES ? m : DEFAULT_CONTROL_MODE;
+  } catch (_) { return DEFAULT_CONTROL_MODE; }
 }
 function setControlMode(m) {
   if (!(m in CONTROL_MODES)) return;
@@ -703,16 +701,7 @@ function readTouch() {
   const half = innerWidth / 2;
   let knobX = 0, knobY = 0;
 
-  if (controlMode === 'A') {
-    // Daumen auf linker / rechter Bildschirmhälfte
-    let left = false, right = false;
-    for (const t of touches.values()) { if (t.x < half) left = true; else right = true; }
-    touchInput.x = (right ? 1 : 0) - (left ? 1 : 0);
-  } else if (controlMode === 'B') {
-    // Finger halten und vertikal ziehen
-    const t = touches.values().next().value;
-    if (t) touchInput.y = clamp((t.startY - t.y) / CONFIG.touchDragRange, -1, 1);
-  } else if (controlMode === 'C') {
+  if (controlMode === 'C') {
     // Joystick: Berührung, die auf der linken Hälfte beginnt
     let t = null;
     for (const s of touches.values()) if (s.startX < half) { t = s; break; }
@@ -756,8 +745,10 @@ function readInput() {
   readTouch();
   let tiltX = 0, tiltY = 0;
   if (sensor.hasReading) {
-    if (controlMode === 'A' || controlMode === 'D') tiltY = tiltAxis(relativePitch());
-    if (controlMode === 'B' || controlMode === 'D') tiltX = tiltAxis(relativeRoll());
+    if (controlMode === 'D') {
+      tiltY = tiltAxis(relativePitch());
+      tiltX = tiltAxis(relativeRoll());
+    }
   }
   const keyX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   const keyY = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
@@ -821,8 +812,8 @@ function onStartPressed() {
     if (!ok && CONTROL_MODES[controlMode].tilt) {
       setControlMode('C');
       showNotice(window.isSecureContext
-        ? 'Bewegungssensoren nicht freigegeben – Touch-Joystick (Modus C) ist aktiv.'
-        : 'Bewegungssensoren brauchen HTTPS – Touch-Joystick (Modus C) ist aktiv.');
+        ? 'Bewegungssensoren nicht freigegeben – Touch-Joystick ist aktiv.'
+        : 'Bewegungssensoren brauchen HTTPS – Touch-Joystick ist aktiv.');
     }
     startRun();
   });
