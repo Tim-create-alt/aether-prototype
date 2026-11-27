@@ -21,6 +21,7 @@ export const CONFIG = {
   missPenalty: 2,          // Sekunden
   checkpointPenalty: 3,    // Sekunden Strafzeit pro Crash (Neustart am Checkpoint)
   respawnDelay: 1.2,       // Sekunden zwischen Crash und Weiterflug
+  respawnShield: 0.5,      // Sekunden unverwundbar nach dem Neustart am Checkpoint (Schiff leuchtet)
   boostMultiplier: 1.6,
   boostDuration: 1.5,
   boostMaxCharges: 5,      // max. speicherbare Ladungen (1 pro perfektem Gate); 1 Ladung = boostDuration Sekunden gedrückt halten

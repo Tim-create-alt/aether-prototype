@@ -54,8 +54,14 @@ export function createShip(scene) {
   engineGlow.position.z = 1.38;
   engineGlow.scale.set(1, 1, 1.6);
   body.add(engineGlow);
+  // Schutzschild nach dem Neustart: leuchtende Hülle um das Schiff (normalerweise unsichtbar)
+  const shield = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({
+    color: 0x9feaff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  shield.scale.set(1.9, 0.9, 2.1);
+  shield.visible = false;
+  body.add(shield);
   scene.add(root);
-  return { root, body, engineGlow };
+  return { root, body, engineGlow, shield };
 }
 
 export function createGhost(scene) {

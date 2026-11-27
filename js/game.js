@@ -19,7 +19,7 @@ export const game = {
   boostTimer: 0, boostCharges: 0, boosting: false, speedMult: 1, inBoost: false,
   // Schiff in Bahnkoordinaten: Abstand s entlang der Bahn, Versatz x (rechts) / y (oben)
   tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, curveBank: 0,
-  respawnTimer: 0,
+  respawnTimer: 0, shield: 0,
   snapshot: null
 };
 
@@ -52,7 +52,7 @@ function resetRun() {
   Object.assign(game, {
     runTime: 0, penalty: 0, errors: 0, crashes: 0, passed: 0, perfect: 0, combo: 0, bestCombo: 0,
     boostTimer: 0, boostCharges: 0, boosting: false, speedMult: 1, inBoost: false,
-    tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, curveBank: 0, respawnTimer: 0
+    tunnel: null, s: 0, x: 0, y: 0, vx: 0, vy: 0, mainS: 0, bank: 0, curveBank: 0, respawnTimer: 0, shield: 0
   });
   for (const g of level.gates) { g.state = 'pending'; g.fade = 0; g.look = ''; g.mesh.visible = true; g.mesh.scale.setScalar(1); }
   for (const c of level.checkpoints) c.reached = false;
@@ -134,6 +134,7 @@ function respawn() {
   ctx.ship.body.rotation.set(0, 0, 0);
   placeShip();
   ctx.rig.snap(cameraCtx());
+  game.shield = CONFIG.respawnShield;
   game.state = 'running';
   sfx.respawn();
 }
@@ -163,6 +164,7 @@ export function update(dt) {
   if (game.state !== 'running') return;
 
   game.runTime += dt;
+  game.shield = Math.max(0, game.shield - dt);
   level.updateDynamic(game.runTime, dt);
   updateBoost(dt);
 
@@ -273,8 +275,10 @@ function checkGates(prevS, prevX, prevY) {
     const py = prevY + (game.y - prevY) * t;
     const dist = Math.hypot(px - g.ox, py - g.oy);
     const r = g.def.radius;
-    if (dist < r - sr) passGate(g, dist < r * CONFIG.perfectRatio);
-    else if (dist <= r + sr) { crash('Ring berührt'); return; }
+    // Mitte = perfekt (+Boost) · Rand innen bzw. Ring gestreift = geschafft (kein Boost, keine Strafe)
+    // · außerhalb = verfehlt (+Strafzeit). Ringe zerstören das Schiff nicht.
+    if (dist < r * CONFIG.perfectRatio) passGate(g, true);
+    else if (dist <= r + sr) passGate(g, false);
     else missGate(g);
   }
 }
@@ -398,6 +402,7 @@ function checkBoostZones() {
 }
 
 function crash(reason) {
+  if (game.shield > 0) return;    // kurz nach dem Neustart unverwundbar
   game.state = 'crashed';
   game.crashes++;
   game.penalty += CONFIG.checkpointPenalty;
@@ -451,6 +456,7 @@ function setGateLook(g, look, color, opacity) {
 }
 
 let pulseTime = 0;
+let pulseShield = 0;
 function updateGateVisuals(dt) {
   pulseTime += dt;
   const next = nextGate();
@@ -480,6 +486,13 @@ export function render(dt) {
   if (!level) return;
   updateGateVisuals(game.state === 'paused' ? 0 : dt);
   ctx.crashFx.update(dt);
+  // Schild-Leuchten: pulsiert, solange das Schiff unverwundbar ist
+  const sh = ctx.ship.shield;
+  sh.visible = game.shield > 0 && game.state === 'running';
+  if (sh.visible) {
+    pulseShield += dt;
+    sh.material.opacity = (0.45 + 0.3 * Math.sin(pulseShield * 28)) * Math.min(1, game.shield / CONFIG.respawnShield * 2);
+  }
   ctx.ghost.update(game.runTime, game.state === 'running' || game.state === 'paused');
   ctx.rig.update(dt, cameraCtx());
   level.sky.position.copy(ctx.camera.position);
